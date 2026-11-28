@@ -20,6 +20,8 @@ Summary
 -   fix: `HomeTimeline` instructions moved from `data.home` to `data.home_timeline`; if a known path is missing, fall back to searching the response for an `instructions` array instead of failing
 -   fix: `UserByScreenName` moved to `data.user_result_by_screen_name.result` and the handler no longer crashes reading `user_results`
 -   fix: detect quoted tweets via `quoted_tweet_results`
+-   feat: check the author of every tweet in a quote chain (quotes of quotes, via `nested_quoted_tweet_results`), not just the first quoted tweet
+-   fix: skip stub user objects (id + screen_name only, e.g. `reply_to_user_results`) instead of throwing `Unable to get user name` outside the error handling
 
 # v0.3.4 [2023.07.04]
 

@@ -624,6 +624,18 @@ export async function BlockBlueVerified(user: BlueBlockerUser, config: CompiledC
 	// fields the checks below read. idempotent, so callers that already did it are fine.
 	normalizeUser(user);
 
+	// x.com now also sends stub user objects (just an id and a screen_name, no display name or
+	// verification data), e.g. for reply_to_user_results. there is nothing to decide on, and the
+	// fully hydrated copy of the same user is delivered elsewhere in the response, so skip them
+	// quietly instead of throwing outside the error handling below.
+	try {
+		getUserName(user);
+		getScreenName(user);
+	} catch {
+		console.debug(logstr, `skipped partial user object ${user?.rest_id} without a name.`);
+		return;
+	}
+
 	const formattedUserName = FormatBlueBlockerUser(user);
 
 	// set up this funky little function so that we can return to exit early from verified block but continue with other steps

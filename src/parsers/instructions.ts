@@ -1,6 +1,7 @@
 import { api, logstr, EventKey, ErrorEvent } from '../constants';
 import { BlockBlueVerified } from '../shared';
 import { getScreenName, getUserName, isFollowing } from '../utilities';
+import { findInstructions, normalizeInstructions, normalizeItem, normalizeUser } from './normalize';
 // This file contains a bit of a special case for responses. many responses
 // on twitter contain a shared type stored in an "instructions" key within
 // the response body. since it doesn't match one specific request, it has
@@ -9,10 +10,15 @@ import { getScreenName, getUserName, isFollowing } from '../utilities';
 // when parsing a timeline response body, these are the paths to navigate in the json to retrieve the "instructions" object
 // the key to this object is the capture group from the request regex in inject.js
 const InstructionsPaths: { [key: string]: string[][] } = {
+	// x.com renamed data.home to data.home_timeline, keep both
 	HomeLatestTimeline: [
-		['data', 'home', 'home_timeline_urt', 'instructions']
+		['data', 'home_timeline', 'home_timeline_urt', 'instructions'],
+		['data', 'home', 'home_timeline_urt', 'instructions'],
 	],
-	HomeTimeline: [['data', 'home', 'home_timeline_urt', 'instructions']],
+	HomeTimeline: [
+		['data', 'home_timeline', 'home_timeline_urt', 'instructions'],
+		['data', 'home', 'home_timeline_urt', 'instructions'],
+	],
 	SearchTimeline: [['data', 'search_by_raw_query', 'search_timeline', 'timeline', 'instructions']],
 	Favoriters: [['data', 'favoriters_timeline', 'timeline', 'instructions']],
 	Retweeters: [['data', 'retweeters_timeline', 'timeline', 'instructions']],
@@ -92,6 +98,7 @@ function handleTweetObject(obj: any, config: CompiledConfig, promoted: boolean) 
 		console.error(logstr, 'could not parse tweet', obj);
 		return;
 	}
+	normalizeUser(ptr);
 	ptr.promoted_tweet = promoted;
 	ptr.is_blue_verified = ptr.is_blue_verified || uses_blue_feats;
 	ptr.used_blue = uses_blue_feats;
@@ -99,6 +106,8 @@ function handleTweetObject(obj: any, config: CompiledConfig, promoted: boolean) 
 }
 
 export function ParseTimelineTweet(tweet: any, config: CompiledConfig) {
+	// accept both the old (camelCase) and new (snake_case) timeline item shapes
+	normalizeItem(tweet);
 	if (IgnoreTweetTypes.has(tweet.itemContent.itemType)) {
 		return;
 	}
@@ -118,18 +127,21 @@ export function ParseTimelineTweet(tweet: any, config: CompiledConfig) {
 		const userResult =
 			tweet?.itemContent?.tweet_results?.result?.core?.user_results?.result ||
 			tweet?.itemContent?.tweet_results?.result?.tweet?.core?.user_results?.result;
+		// x.com renamed quoted_status_result to quoted_tweet_results
+		const quotedResult =
+			tweet?.itemContent?.tweet_results?.result?.quoted_status_result?.result ||
+			tweet?.itemContent?.tweet_results?.result?.quoted_tweet_results?.result;
 		const following = isFollowing(userResult);
 		if (
 			config.skipFollowingQrts &&
 			following &&
 			(tweet?.itemContent?.tweet_results?.result?.legacy?.is_quote_status ||
+				quotedResult ||
 				tweet?.tweet_results?.result?.legacy?.retweeted_status_result)
 		) {
 			const skippedUser =
 				tweet?.itemContent?.tweet_results?.result?.legacy?.retweeted_status_result?.result
-					?.core?.user_results?.result ||
-				tweet?.itemContent?.tweet_results?.result?.quoted_status_result?.result?.core
-					?.user_results?.result;
+					?.core?.user_results?.result || quotedResult?.core?.user_results?.result;
 			const username = getUserName(skippedUser);
 			const screenName = getScreenName(skippedUser);
 			console.log(
@@ -138,12 +150,8 @@ export function ParseTimelineTweet(tweet: any, config: CompiledConfig) {
 			);
 		}
 		// Handle retweets and quoted tweets (check the retweeted user, too)
-		else if (tweet?.itemContent?.tweet_results?.result?.quoted_status_result?.result) {
-			handleTweetObject(
-				tweet.itemContent.tweet_results.result.quoted_status_result.result,
-				config,
-				promoted,
-			);
+		else if (quotedResult) {
+			handleTweetObject(quotedResult, config, promoted);
 		} else if (
 			tweet?.itemContent?.tweet_results?.result?.legacy?.retweeted_status_result?.result
 		) {
@@ -177,33 +185,26 @@ export function HandleInstructionsResponse(
 	config: CompiledConfig,
 ) {
 	// pull the "instructions" object from the tweet
-	let _instructions = body;
-	let isFailed = false;
-	for (const keys of InstructionsPaths[e.detail.parsedUrl[1]]) {
-		try {
-			for (const key of keys) {
-				// @ts-ignore
-				_instructions = _instructions[key];
-			}
-			isFailed = false;
-			break
-		} catch (err) {
-			// if we can't find the instructions, we just continue
-			_instructions = body;
-			isFailed = true;
-		}
+	// try the known paths first, then fall back to searching for an "instructions" array
+	// so that a renamed wrapper key doesn't take the whole endpoint down
+	const found = findInstructions(body, InstructionsPaths[e.detail.parsedUrl[1]]);
+	if (found === undefined) {
+		throw new Error(`failed to find instructions in response body for ${e.detail.parsedUrl[1]}`);
 	}
-	if (isFailed) {
-		throw new Error(
-			`failed to find instructions in response body for ${e.detail.parsedUrl[1]}`,
-		)
-	}
+
+	// accept both camelCase (old) and snake_case/__typename (new) instruction and entry shapes
+	normalizeInstructions(found);
 
 	// TODO: figure out how to do this cleanly
 	// @ts-ignore
-	const instructions: Instruction[] = _instructions;
+	const instructions: Instruction[] = found;
 
-	console.debug(logstr, 'parsed instructions path:', instructions);
+	console.debug(
+		logstr,
+		'parsed instructions:',
+		e.detail.parsedUrl[1],
+		instructions.map(i => i.type),
+	);
 
 	// "instructions" should be an array, we need to iterate over it to find the "TimelineAddEntries" type
 	let tweets = undefined;

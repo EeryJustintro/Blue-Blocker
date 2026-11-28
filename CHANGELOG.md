@@ -15,6 +15,11 @@ Summary
 -   fix: detect the extension API namespace reliably on Chromium browsers that expose a partial `browser` global (restores popup controls and toolbar badge) (#427)
 -   fix: read user name/screen name from `core` and stop throwing on missing relationship flags after x.com schema changes (#416)
 -   fix: block advertisers in promoted tweets using the new `promotedMetadata.advertiser_results` shape (#416)
+-   fix: read blue/business verification from `verification.{is_blue_verified,verified_type}`, follower counts from `relationship_counts.followers` and affiliate labels from `identity_profile_labels_highlighted_label`; the old top-level/`legacy` fields no longer exist, so nothing was being blocked and the follower-count skip was ignored (#437)
+-   fix: accept the snake_case timeline schema (`__typename` instruction/entry types, `entry_id`, `content.content`, `client_event_info`, `promoted_metadata`) alongside the old camelCase one
+-   fix: `HomeTimeline` instructions moved from `data.home` to `data.home_timeline`; if a known path is missing, fall back to searching the response for an `instructions` array instead of failing
+-   fix: `UserByScreenName` moved to `data.user_result_by_screen_name.result` and the handler no longer crashes reading `user_results`
+-   fix: detect quoted tweets via `quoted_tweet_results`
 
 # v0.3.4 [2023.07.04]
 

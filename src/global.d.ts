@@ -51,6 +51,20 @@ interface BlueBlockerUser {
 	is_blue_verified: boolean;
 	rest_id: string;
 	id: string;
+	// newer x.com schema; parsers/normalize.ts maps these onto the legacy fields below
+	verification?: {
+		is_blue_verified?: boolean;
+		verified_type?: string;
+	} | null;
+	relationship_counts?: {
+		followers?: number;
+		following?: number;
+	};
+	identity_profile_labels_highlighted_label?: {
+		label?: {
+			user_label_type?: string;
+		};
+	};
 	// TODO: verify affiliates_highlighted_label
 	affiliates_highlighted_label?: {
 		label?: {

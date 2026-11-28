@@ -1,3 +1,4 @@
+import { normalizeUser } from './parsers/normalize';
 import { BlockCounter } from './models/block_counter';
 import { QueueConsumer } from './models/queue_consumer';
 import {
@@ -618,6 +619,10 @@ export async function BlockBlueVerified(user: BlueBlockerUser, config: CompiledC
 	if (config.suspendedBlockCollection) {
 		return;
 	}
+
+	// map x.com's current user schema (verification, relationship_counts, ...) onto the
+	// fields the checks below read. idempotent, so callers that already did it are fine.
+	normalizeUser(user);
 
 	const formattedUserName = FormatBlueBlockerUser(user);
 

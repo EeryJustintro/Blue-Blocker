@@ -105,6 +105,28 @@ function handleTweetObject(obj: any, config: CompiledConfig, promoted: boolean) 
 	BlockBlueVerified(ptr as BlueBlockerUser, config);
 }
 
+// keys x.com has used for "the tweet this one quotes". nested_quoted_tweet_results appears on
+// quote tweets of quote tweets, so the chain has to be followed rather than read one level deep.
+const QuotedTweetKeys = ['quoted_status_result', 'quoted_tweet_results', 'nested_quoted_tweet_results'];
+const MaxQuoteDepth = 5;
+
+// returns every tweet quoted by `tweetResult`, however deep the chain goes
+function collectQuotedTweets(tweetResult: any, depth = 0, found: any[] = []): any[] {
+	if (depth >= MaxQuoteDepth) {
+		return found;
+	}
+	// tweets with restricted visibility are wrapped: { __typename: 'TweetWithVisibilityResults', tweet }
+	const tweet = tweetResult?.tweet ?? tweetResult;
+	for (const key of QuotedTweetKeys) {
+		const quoted = tweet?.[key]?.result;
+		if (quoted && typeof quoted === 'object' && !found.includes(quoted)) {
+			found.push(quoted);
+			collectQuotedTweets(quoted, depth + 1, found);
+		}
+	}
+	return found;
+}
+
 export function ParseTimelineTweet(tweet: any, config: CompiledConfig) {
 	// accept both the old (camelCase) and new (snake_case) timeline item shapes
 	normalizeItem(tweet);
@@ -151,7 +173,17 @@ export function ParseTimelineTweet(tweet: any, config: CompiledConfig) {
 		}
 		// Handle retweets and quoted tweets (check the retweeted user, too)
 		else if (quotedResult) {
-			handleTweetObject(quotedResult, config, promoted);
+			// check the author of every quoted tweet, including quotes of quotes
+			for (const quoted of collectQuotedTweets(
+				tweet?.itemContent?.tweet_results?.result,
+			)) {
+				// deleted / unavailable tweets have no author to check
+				const quotedType = (quoted?.tweet ?? quoted)?.__typename;
+				if (quotedType && quotedType !== 'Tweet') {
+					continue;
+				}
+				handleTweetObject(quoted, config, promoted);
+			}
 		} else if (
 			tweet?.itemContent?.tweet_results?.result?.legacy?.retweeted_status_result?.result
 		) {

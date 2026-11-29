@@ -1,4 +1,5 @@
 import { normalizeUser } from './parsers/normalize';
+import { resolveStubUser } from './parsers/user_cache';
 import { BlockCounter } from './models/block_counter';
 import { QueueConsumer } from './models/queue_consumer';
 import {
@@ -625,9 +626,13 @@ export async function BlockBlueVerified(user: BlueBlockerUser, config: CompiledC
 	normalizeUser(user);
 
 	// x.com now also sends stub user objects (just an id and a screen_name, no display name or
-	// verification data), e.g. for reply_to_user_results. there is nothing to decide on, and the
-	// fully hydrated copy of the same user is delivered elsewhere in the response, so skip them
-	// quietly instead of throwing outside the error handling below.
+	// verification data). try to fill them in from a hydrated copy of the same user seen in this
+	// or an earlier response. if there is none there is nothing to decide on, so skip them quietly
+	// instead of throwing outside the error handling below.
+	if (!resolveStubUser(user)) {
+		console.debug(logstr, `skipped partial user object ${user?.rest_id}: no hydrated copy seen.`);
+		return;
+	}
 	try {
 		getUserName(user);
 		getScreenName(user);

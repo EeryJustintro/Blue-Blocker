@@ -22,6 +22,8 @@ Summary
 -   fix: detect quoted tweets via `quoted_tweet_results`
 -   feat: check the author of every tweet in a quote chain (quotes of quotes, via `nested_quoted_tweet_results`), not just the first quoted tweet
 -   fix: skip stub user objects (id + screen_name only, e.g. `reply_to_user_results`) instead of throwing `Unable to get user name` outside the error handling
+-   fix: fill stub user objects back in from a hydrated copy of the same user, seen anywhere in the same response or in an earlier one (bounded in-memory index), so they are judged instead of skipped
+-   chore: log one summary line per timeline response (hydrated users, partial users resolved/unresolved, key names of unresolved stubs) and print instruction types as a string
 
 # v0.3.4 [2023.07.04]
 

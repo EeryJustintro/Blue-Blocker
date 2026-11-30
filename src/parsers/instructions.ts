@@ -2,6 +2,7 @@ import { api, logstr, EventKey, ErrorEvent } from '../constants';
 import { BlockBlueVerified } from '../shared';
 import { getScreenName, getUserName, isFollowing } from '../utilities';
 import { findInstructions, normalizeInstructions, normalizeItem, normalizeUser } from './normalize';
+import { indexUsers, resetStubStats, stubStats } from './user_cache';
 // This file contains a bit of a special case for responses. many responses
 // on twitter contain a shared type stored in an "instructions" key within
 // the response body. since it doesn't match one specific request, it has
@@ -235,8 +236,13 @@ export function HandleInstructionsResponse(
 		logstr,
 		'parsed instructions:',
 		e.detail.parsedUrl[1],
-		instructions.map(i => i.type),
+		instructions.map(i => i.type).join(', '),
 	);
+
+	// index every hydrated user in the response up front, so a stub that appears before (or without)
+	// its hydrated copy in the entry order can still be filled in
+	resetStubStats();
+	const indexedUsers = indexUsers(body);
 
 	// "instructions" should be an array, we need to iterate over it to find the "TimelineAddEntries" type
 	let tweets = undefined;
@@ -303,6 +309,14 @@ export function HandleInstructionsResponse(
 				}
 		}
 	}
+
+	// one summary line per response, so a console log shows whether stubs are being resolved.
+	// (the checks above run synchronously up to their first await, which is where stubs are handled)
+	console.debug(
+		logstr,
+		`${e.detail.parsedUrl[1]}: ${indexedUsers} hydrated users, ${stubStats.seen} partial users (${stubStats.resolved} resolved, ${stubStats.unresolved} unresolved)`,
+		...stubStats.samples,
+	);
 
 	if (isAddToModule) {
 		tweets.moduleItems = tweets.entries?.[0]?.content?.items || [];

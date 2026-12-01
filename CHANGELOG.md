@@ -11,6 +11,10 @@ Summary
 
 # Unreleased
 
+-   feat: adjustable randomness for the block interval (0-100%, default 30%); each wait is drawn uniformly within the range and never under 1s
+-   feat: optional daily limit on blocked/muted accounts (rolling 24h, 0 = no limit); the queue pauses and shows one notice when it is reached
+-   feat: optional (off by default) check of replies under blue checkmark tweets, with a separate toggle for quoted tweets; first page only, one fetch per thread, randomized spacing, hourly cap (default 30, 0 = no limit), pauses on HTTP/API errors, never cascades
+-   feat: smaller, less intrusive popups with size and opacity sliders; default popup timer lowered to 10s
 -   fix: intercept `fetch()` in addition to `XMLHttpRequest` so timeline parsing and auth-header capture survive x.com moving API traffic to fetch (restores queue processing and blocking of new accounts)
 -   fix: detect the extension API namespace reliably on Chromium browsers that expose a partial `browser` global (restores popup controls and toolbar badge) (#427)
 -   fix: read user name/screen name from `core` and stop throwing on missing relationship flags after x.com schema changes (#416)

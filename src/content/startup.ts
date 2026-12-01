@@ -25,9 +25,23 @@ api.storage.sync.get(DefaultOptions).then(_config => {
 	// @ts-ignore
 	toasts.classList = '';
 	toasts.classList.add(config.toastsLocation);
+	applyToastLook(config.popupSize, config.popupOpacity);
 });
 
+// the popup's size and opacity sliders are percentages; the stylesheet works from these variables
+function applyToastLook(size: number, opacity: number) {
+	const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(Number(v) || 0, lo), hi);
+	toasts.style.setProperty('--bb-scale', String(clamp(size, 40, 200) / 100));
+	toasts.style.setProperty('--bb-opacity', String(clamp(opacity, 20, 100) / 100));
+}
+
 api.storage.sync.onChanged.addListener(items => {
+	if (items.hasOwnProperty('popupSize') || items.hasOwnProperty('popupOpacity')) {
+		api.storage.sync.get(DefaultOptions).then(c => {
+			const config = c as Config;
+			applyToastLook(config.popupSize, config.popupOpacity);
+		});
+	}
 	if (items.hasOwnProperty('toastsLocation')) {
 		// @ts-ignore
 		toasts.classList = '';

@@ -35,6 +35,7 @@ import {
 	RemoveUserBlockHistory,
 	QueuePop,
 	QueuePush,
+	RateLimit,
 	RefId,
 	getUserName,
 	getScreenName,
@@ -354,15 +355,47 @@ function queueBlockUser(
 		);
 }
 
+// only tell the user once per time the daily limit is hit, not on every consumer tick
+let dailyCapNoticeShown = false;
+
+// false (after telling the user, once) when the daily block/mute limit has been reached
+async function withinDailyLimit(): Promise<boolean> {
+	const budget = await RateLimit({ op: 'check_block' });
+	if (budget.allowed) {
+		dailyCapNoticeShown = false;
+		return true;
+	}
+	if (!dailyCapNoticeShown) {
+		dailyCapNoticeShown = true;
+		const config = (await api.storage.sync.get(DefaultOptions)) as Config;
+		const minutes = Math.ceil((budget.retryAfterMs ?? 0) / 60e3);
+		const wait = minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
+		const message = `Daily ${config.mute ? 'mute' : 'block'} limit reached (${budget.cap}). Resuming in about ${wait}.`;
+		console.log(logstr, message);
+		api.storage.local.set({
+			[EventKey]: { type: MessageEvent, message, options: { warn: true } },
+		});
+	}
+	return false;
+}
+
 function checkBlockQueue(): Promise<void> {
 	return new Promise<void>((resolve, reject) => {
-		QueuePop()
-			.then(item => {
-				if (!item) {
-					return reject();
+		withinDailyLimit()
+			.then(within => {
+				if (!within) {
+					// leave the queue alone. the consumer comes back after its normal interval
+					return resolve();
 				}
-				blockUser(item);
-				resolve();
+				return QueuePop().then(item => {
+					if (!item) {
+						return reject();
+					}
+					// counts attempts rather than successes: that is what rate limits care about
+					RateLimit({ op: 'record_block' }).catch(error => console.error(logstr, error));
+					blockUser(item);
+					resolve();
+				});
 			})
 			.catch(error => {
 				console.error(
@@ -397,10 +430,21 @@ function checkBlockQueue(): Promise<void> {
 	});
 }
 
-const consumer = new QueueConsumer(api.storage.local, checkBlockQueue, async () => {
-	const items = await api.storage.sync.get({ blockInterval: DefaultOptions.blockInterval });
-	return items.blockInterval * 1000;
-});
+const consumer = new QueueConsumer(
+	api.storage.local,
+	checkBlockQueue,
+	async () => {
+		const items = await api.storage.sync.get({ blockInterval: DefaultOptions.blockInterval });
+		return items.blockInterval * 1000;
+	},
+	async () => {
+		const items = await api.storage.sync.get({
+			blockIntervalRandomness: DefaultOptions.blockIntervalRandomness,
+		});
+		// stored as a percent, the consumer wants a fraction
+		return items.blockIntervalRandomness / 100;
+	},
+);
 consumer.start();
 
 const CsrfTokenRegex = /ct0=\s*(\w+)(?:;|$)/;

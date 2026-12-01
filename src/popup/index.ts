@@ -100,10 +100,11 @@ function inputMirror(
 
 function sliderMirror(
 	name: string,
-	key: 'popupTimer' | 'blockInterval',
+	key: 'popupTimer' | 'blockInterval' | 'blockIntervalRandomness' | 'popupSize' | 'popupOpacity',
 	config: Config,
-	options: { onInput?: (e: Event, ele: HTMLInputElement[]) => any } = {},
+	options: { onInput?: (e: Event, ele: HTMLInputElement[]) => any; unit?: string } = {},
 ) {
+	const unit = options.unit ?? 's';
 	const ele = [...document.getElementsByName(name)] as HTMLInputElement[];
 	ele[0].value = config[key].toString();
 	const onInput =
@@ -113,7 +114,7 @@ function sliderMirror(
 			ele.forEach(i => (i.value = target.value));
 			document
 				.getElementsByName(target.name + '-value')
-				.forEach(v => (v.textContent = target.value.toString() + 's'));
+				.forEach(v => (v.textContent = target.value.toString() + unit));
 		});
 	onInput({ target: ele[0] } as unknown as Event, ele);
 	ele.forEach(input => {
@@ -128,7 +129,7 @@ function sliderMirror(
 		input.addEventListener('change', e => {
 			const target = e.target as HTMLInputElement;
 			const targetValue = parseInt(target.value);
-			const textValue = targetValue.toString() + 's';
+			const textValue = targetValue.toString() + unit;
 			document
 				.getElementsByName(target.name + '-value')
 				.forEach(e => (e.innerText = textValue));
@@ -315,6 +316,31 @@ document.addEventListener('DOMContentLoaded', () => {
 		checkHandler(blockFollowing, config, 'blockFollowing');
 		checkHandler(blockFollowers, config, 'blockFollowers');
 		checkHandler(skipFollowingQrts, config, 'skipFollowingQrts');
+		checkHandler(
+			document.getElementById('fetch-replies') as HTMLInputElement,
+			config,
+			'fetchReplies',
+		);
+		checkHandler(
+			document.getElementById('fetch-quoted-replies') as HTMLInputElement,
+			config,
+			'fetchQuotedReplies',
+			{ optionName: 'none' },
+		);
+		// whole numbers >= 0, where 0 means no limit
+		for (const [name, key] of [
+			['daily-block-cap', 'dailyBlockCap'],
+			['hourly-fetch-cap', 'hourlyFetchCap'],
+		] as const) {
+			inputMirror(name, config[key], e => {
+				const target = e.target as HTMLInputElement;
+				const value = Math.max(0, Math.floor(Number(target.value) || 0));
+				api.storage.sync
+					.set({ [key]: value })
+					.then(() => console.debug(logstr, 'saved value', value, 'in', `config.${key}`))
+					.then(() => updateSavedStatus(target.name + '-status'));
+			}, 'change');
+		}
 		checkHandler(skipVerified, config, 'skipVerified');
 		checkHandler(skipAffiliated, config, 'skipAffiliated');
 		checkHandler(skip1Mplus, config, 'skip1Mplus', {
@@ -370,15 +396,32 @@ document.addEventListener('DOMContentLoaded', () => {
 				.then(() => updateSavedStatus(target.name + '-status'));
 		});
 
+		const updateVariance = (interval: number, randomness: number) =>
+			document
+				.getElementsByName('variance')
+				.forEach(e => (e.innerText = '±' + ((interval * randomness) / 100).toFixed(1) + 's'));
 		sliderMirror('popup-timer', 'popupTimer', config);
+		sliderMirror('popup-size', 'popupSize', config, { unit: '%' });
+		sliderMirror('popup-opacity', 'popupOpacity', config, { unit: '%' });
+		sliderMirror('block-interval-randomness', 'blockIntervalRandomness', config, {
+			unit: '%',
+			onInput(e, ele) {
+				const target = e.target as HTMLInputElement;
+				ele.forEach(i => (i.value = target.value));
+				document
+					.getElementsByName(target.name + '-value')
+					.forEach(v => (v.textContent = target.value + '%'));
+				config.blockIntervalRandomness = parseInt(target.value);
+				updateVariance(config.blockInterval, config.blockIntervalRandomness);
+			},
+		});
 		sliderMirror('block-interval', 'blockInterval', config, {
 			onInput(e, ele) {
 				const target = e.target as HTMLInputElement;
 				const targetValue = parseInt(target.value);
 				ele.forEach(i => (i.value = target.value));
-				document
-					.getElementsByName('variance')
-					.forEach(e => (e.innerText = '±' + (targetValue / 10).toFixed(1) + 's'));
+				config.blockInterval = targetValue;
+				updateVariance(targetValue, config.blockIntervalRandomness);
 				document
 					.getElementsByName(target.name + '-value')
 					.forEach(v => (v.textContent = target.value.toString() + 's'));

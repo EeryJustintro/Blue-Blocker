@@ -2,6 +2,7 @@ import { api, logstr, EventKey, ErrorEvent } from '../constants';
 import { BlockBlueVerified } from '../shared';
 import { getScreenName, getUserName, isFollowing } from '../utilities';
 import { findInstructions, normalizeInstructions, normalizeItem, normalizeUser } from './normalize';
+import { EnqueueReplyFetch } from '../models/reply_fetcher';
 import { indexUsers, resetStubStats, stubStats } from './user_cache';
 // This file contains a bit of a special case for responses. many responses
 // on twitter contain a shared type stored in an "instructions" key within
@@ -128,7 +129,38 @@ function collectQuotedTweets(tweetResult: any, depth = 0, found: any[] = []): an
 	return found;
 }
 
-export function ParseTimelineTweet(tweet: any, config: CompiledConfig) {
+// timelines whose tweets may trigger a reply fetch. TweetDetail (the replies themselves) is
+// deliberately not in here, so fetched replies can never queue more fetches.
+const ReplyFetchEndpoints = new Set(['HomeTimeline', 'HomeLatestTimeline', 'SearchTimeline', 'UserTweets']);
+
+function isBlueAuthored(tweetResult: any): string | undefined {
+	const t = tweetResult?.tweet ?? tweetResult;
+	if (!t || (t.__typename && t.__typename !== 'Tweet')) return undefined;
+	const author = t?.core?.user_results?.result;
+	if (author?.__typename !== 'User') return undefined;
+	normalizeUser(author);
+	if (!author.is_blue_verified || author.legacy?.is_suspended) return undefined;
+	return typeof t.rest_id === 'string' ? t.rest_id : undefined;
+}
+
+// queue reply fetches for blue checkmark authored tweets in this timeline item
+function queueReplyFetches(tweet: any, config: CompiledConfig, promoted: boolean) {
+	if (promoted) return;
+	const result = tweet?.itemContent?.tweet_results?.result;
+	const inner = result?.tweet ?? result;
+	// skip retweets and replies: the interesting thread is the original's
+	if (inner?.legacy?.retweeted_status_result || inner?.legacy?.in_reply_to_status_id_str) return;
+	const own = isBlueAuthored(result);
+	if (own) EnqueueReplyFetch(own);
+	if (config.fetchQuotedReplies) {
+		for (const quoted of collectQuotedTweets(result)) {
+			const id = isBlueAuthored(quoted);
+			if (id) EnqueueReplyFetch(id);
+		}
+	}
+}
+
+export function ParseTimelineTweet(tweet: any, config: CompiledConfig, fetchReplies = false) {
 	// accept both the old (camelCase) and new (snake_case) timeline item shapes
 	normalizeItem(tweet);
 	if (IgnoreTweetTypes.has(tweet.itemContent.itemType)) {
@@ -147,6 +179,9 @@ export function ParseTimelineTweet(tweet: any, config: CompiledConfig) {
 	}
 
 	try {
+		if (fetchReplies && config.fetchReplies) {
+			queueReplyFetches(tweet, config, promoted);
+		}
 		const userResult =
 			tweet?.itemContent?.tweet_results?.result?.core?.user_results?.result ||
 			tweet?.itemContent?.tweet_results?.result?.tweet?.core?.user_results?.result;
@@ -276,6 +311,8 @@ export function HandleInstructionsResponse(
 		];
 	}
 
+	const fetchReplies = ReplyFetchEndpoints.has(e.detail.parsedUrl[1]);
+
 	// tweets object should now contain an array of all returned tweets
 	for (const tweet of tweets.entries) {
 		// parse each tweet for the user object
@@ -286,7 +323,7 @@ export function HandleInstructionsResponse(
 
 			case 'TimelineTimelineItem':
 				if (tweet.content.itemContent?.itemType == 'TimelineTweet') {
-					ParseTimelineTweet(tweet.content, config);
+					ParseTimelineTweet(tweet.content, config, fetchReplies);
 				} else if (tweet.content.itemContent?.itemType == 'TimelineUser') {
 					const from_blue = e.detail.parsedUrl[1] == 'BlueVerifiedFollowers';
 					ParseTimelineUser(tweet.content.itemContent, config, from_blue);
@@ -295,7 +332,7 @@ export function HandleInstructionsResponse(
 
 			case 'TimelineTimelineModule':
 				for (const innerTweet of tweet.content.items || []) {
-					ParseTimelineTweet(innerTweet.item, config);
+					ParseTimelineTweet(innerTweet.item, config, fetchReplies);
 				}
 				break;
 

@@ -10,14 +10,20 @@ export class QueueConsumer {
 	interval: (
 		storage: typeof chrome.storage.local | typeof browser.storage.local,
 	) => Promise<number>;
+	randomness?: (
+		storage: typeof chrome.storage.local | typeof browser.storage.local,
+	) => Promise<number>;
 	private _timeout: number | null;
 	private _interval: number;
+	// how far each run may land from the interval, as a fraction of it: 0.3 = +-30%
+	private _randomness: number;
 	private _func_timeout: number | null;
 	private _refId: number;
 	/**
 		storage: the storage type used to sync tabs. likely chrome.storage.local
 		func: async function used to consume from the queue. reject stops consumer, resolve queues next run
 		interval_func: async function to retrieve cadence with which func should run. accepts storage as first arg
+		randomness_func: optional async function returning how random the cadence is, as a fraction of the interval (0-1)
 	*/
 	constructor(
 		storage: typeof chrome.storage.local | typeof browser.storage.local,
@@ -25,11 +31,16 @@ export class QueueConsumer {
 		interval_func: (
 			storage: typeof chrome.storage.local | typeof browser.storage.local,
 		) => Promise<number>,
+		randomness_func?: (
+			storage: typeof chrome.storage.local | typeof browser.storage.local,
+		) => Promise<number>,
 	) {
 		// idk
 		this.storage = storage;
 		this.func = func;
 		this.interval = interval_func;
+		this.randomness = randomness_func;
+		this._randomness = 0.1;
 		this._timeout = null;
 		this._interval = 100;
 		this._func_timeout = null;
@@ -40,6 +51,10 @@ export class QueueConsumer {
 		let cpRefId = null;
 		do {
 			this._interval = await this.interval(this.storage);
+			if (this.randomness) {
+				const randomness = Number(await this.randomness(this.storage));
+				this._randomness = Math.min(Math.max(Number.isFinite(randomness) ? randomness : 0.1, 0), 1);
+			}
 			const cp = (await this.storage.get({ [criticalPointKey]: null }))[criticalPointKey];
 			// cp === null: the critical point is up for grabs
 			// cp.refId === this.refId: we have the critical point, so we should update the checkin time
@@ -51,7 +66,11 @@ export class QueueConsumer {
 				await this.storage.set({
 					[criticalPointKey]: {
 						refId: this._refId,
-						time: new Date().valueOf() + (this._interval || 0) * 1.5,
+						// the lock has to outlast the longest possible wait, or another tab could take
+						// over the consumer in the middle of a long (randomly drawn) delay
+						time:
+							new Date().valueOf() +
+							(this._interval || 0) * (1 + this._randomness) * 1.5,
 					},
 				});
 				await new Promise(r => setTimeout(r, 10)); // wait a second to make sure any other sets have resolved
@@ -74,8 +93,11 @@ export class QueueConsumer {
 		}
 	}
 	entropy(): number {
-		const variance = this._interval * 0.1; // 0.1 = 10% entropy
-		return Math.random() * variance * 2 - variance;
+		// uniform in [-variance, +variance], where variance is the interval times the randomness setting
+		const variance = this._interval * this._randomness;
+		const offset = Math.random() * variance * 2 - variance;
+		// never schedule the next run less than a second out, however random the setting is
+		return Math.max(offset, Math.min(1000, this._interval) - this._interval);
 	}
 	async sync() {
 		// console.debug(logstr, this._refId, "syncing. _interval:", this._interval, "_timeout:", this._timeout, "_func_timeout:", this._func_timeout);

@@ -75,6 +75,8 @@
 		<input type="checkbox" id="block-for-use" />
 		<input type="checkbox" id="blockstrings" />
 		<input type="checkbox" id="skip-following-qrts">
+		<input type="checkbox" id="fetch-replies" />
+		<input type="checkbox" id="fetch-quoted-replies" />
 		<div class="tab" id="general">
 			<div class="option">
 				<label for="suspend-block-collection" name="suspend-block-collection">
@@ -145,6 +147,58 @@
 				<div class="slider">
 					<input type="range" min="5" max="60" value="15" name="block-interval" />
 					<span name="block-interval-value"></span>
+				</div>
+			</div>
+			<div>
+				<div class="option">
+					<p>
+						interval randomness
+						<span title="How far each wait may land from the interval, as a share of it. 0% is perfectly regular.">(?)</span>
+					</p>
+					<span name="block-interval-randomness-status"></span>
+				</div>
+				<div class="slider">
+					<input type="range" min="0" max="100" step="5" value="30" name="block-interval-randomness" />
+					<span name="block-interval-randomness-value"></span>
+				</div>
+			</div>
+			<div class="option">
+				<p>
+					daily block/mute limit
+					<input type="number" min="0" step="1" name="daily-block-cap" style="width: 5em" />
+					<span title="0 means no limit">(0 = no limit)</span>
+				</p>
+				<span name="daily-block-cap-status"></span>
+			</div>
+			<div class="option">
+				<label for="fetch-replies" name="fetch-replies">
+					<div class="checkmark">
+						<div></div>
+					</div>
+					<p>
+						check replies under blue checkmark tweets
+						<span title="Fetches the first page of replies to tweets by blue checkmark accounts and checks those replies too. Experimental: this makes extra requests to x.com.">(?)</span>
+					</p>
+				</label>
+				<span name="fetch-replies-status"></span>
+			</div>
+			<div name="fetch-replies-option">
+				<div class="option">
+					<label for="fetch-quoted-replies" name="fetch-quoted-replies">
+						<div class="checkmark">
+							<div></div>
+						</div>
+						<p>∟ also for tweets they quote</p>
+					</label>
+					<span name="fetch-quoted-replies-status"></span>
+				</div>
+				<div class="option">
+					<p>
+						∟ reply fetches per hour
+						<input type="number" min="0" step="1" name="hourly-fetch-cap" style="width: 5em" />
+						<span title="0 means no limit">(0 = no limit)</span>
+					</p>
+					<span name="hourly-fetch-cap-status"></span>
 				</div>
 			</div>
 			<div class="safelist">
@@ -349,6 +403,26 @@
 				<div class="slider">
 					<input type="range" min="5" max="60" value="15" name="popup-timer" />
 					<span name="popup-timer-value"></span>
+				</div>
+			</div>
+			<div name="show-block-popups-option">
+				<div class="option">
+					<p>popup size</p>
+					<span name="popup-size-status"></span>
+				</div>
+				<div class="slider">
+					<input type="range" min="60" max="160" step="5" value="100" name="popup-size" />
+					<span name="popup-size-value"></span>
+				</div>
+			</div>
+			<div name="show-block-popups-option">
+				<div class="option">
+					<p>popup opacity</p>
+					<span name="popup-opacity-status"></span>
+				</div>
+				<div class="slider">
+					<input type="range" min="30" max="100" step="5" value="90" name="popup-opacity" />
+					<span name="popup-opacity-value"></span>
 				</div>
 			</div>
 		</div>

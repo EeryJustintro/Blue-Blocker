@@ -17,8 +17,10 @@ import {
 	MessageEvent,
 	ConsentGranted,
 	OpenConsentPage,
+	RateLimitAction,
 } from '../constants';
 import { abbreviate, RefId } from '../utilities';
+import { HandleRateLimit, RateLimitRequest } from './rate_limits';
 import {
 	AddUserToHistory,
 	AddUserToQueue,
@@ -179,6 +181,13 @@ api.runtime.onMessage.addListener((m, s, r) => {
 		// other message contents change based on the defined action
 		try {
 			switch (message?.action) {
+				case RateLimitAction:
+					response = {
+						status: SuccessStatus,
+						result: await HandleRateLimit(message.data as RateLimitRequest),
+					} as SuccessResponse;
+					break;
+
 				case IsVerifiedAction:
 					const verifiedMessage = message.data as { user_id: string; handle: string };
 					const isVerified = await CheckDbIsUserLegacyVerified(

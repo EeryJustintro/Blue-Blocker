@@ -8,7 +8,9 @@ import {
 	PopFromQueueAction,
 	AddToQueueAction,
 	HistoryStateBlocked,
+	RateLimitAction,
 } from './constants';
+import type { RateLimitRequest, RateLimitResult } from './background/rate_limits';
 
 export function abbreviate(value: number): string {
 	if (value >= 995e7) {
@@ -221,6 +223,15 @@ export async function QueuePop(): Promise<BlockUser | null> {
 			data: null,
 		},
 		'unable to pop user from queue',
+	);
+	return response.result;
+}
+
+// block/mute and reply fetch budgets live in the background so every tab shares them
+export async function RateLimit(request: RateLimitRequest): Promise<RateLimitResult> {
+	const response = await sendMessage<{ status: SuccessStatus; result: RateLimitResult }>(
+		{ action: RateLimitAction, data: request },
+		'unable to check rate limit',
 	);
 	return response.result;
 }

@@ -21,6 +21,13 @@ interface Config {
 	blockForUse: boolean;
 	blockDisallowedWords: boolean;
 	disallowedWords: string[];
+	blockIntervalRandomness: number;
+	dailyBlockCap: number;
+	fetchReplies: boolean;
+	fetchQuotedReplies: boolean;
+	hourlyFetchCap: number;
+	popupSize: number;
+	popupOpacity: number;
 }
 
 interface CompiledConfig {
@@ -44,6 +51,13 @@ interface CompiledConfig {
 	blockForUse: boolean;
 	blockDisallowedWords: boolean;
 	disallowedWords: RegExp | null;
+	blockIntervalRandomness: number;
+	dailyBlockCap: number;
+	fetchReplies: boolean;
+	fetchQuotedReplies: boolean;
+	hourlyFetchCap: number;
+	popupSize: number;
+	popupOpacity: number;
 }
 
 interface BlueBlockerUser {

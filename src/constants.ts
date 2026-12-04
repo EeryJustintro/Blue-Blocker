@@ -39,7 +39,20 @@ export const DefaultOptions: Config = {
 	skipAffiliated: true,
 	skip1Mplus: true,
 	blockInterval: 15,
-	popupTimer: 30,
+	// how much the block interval varies, as a percent of the interval (0-100)
+	blockIntervalRandomness: 30,
+	// most blocks/mutes in any rolling 24 hours. 0 = no limit
+	dailyBlockCap: 0,
+	// fetch the first page of replies under tweets from blue checkmark accounts and check those too
+	fetchReplies: false,
+	// ...and also under tweets that those accounts' quote tweets point at
+	fetchQuotedReplies: false,
+	// most reply fetches in any rolling hour. 0 = no limit
+	hourlyFetchCap: 30,
+	popupTimer: 10,
+	// popup (toast) size and opacity, as percents
+	popupSize: 100,
+	popupOpacity: 90,
 	skipFollowerCount: 1e6,
 	soupcanIntegration: false,
 	blockPromoted: false,
@@ -118,6 +131,7 @@ export const [
 	PopFromQueueAction,
 	ConsentGranted,
 	OpenConsentPage,
+	RateLimitAction,
 ] = [
 	'is_verified',
 	'add_user_to_history',
@@ -126,6 +140,7 @@ export const [
 	'pop_user_from_queue',
 	"consent_granted",
 	"pop_consent",
+	'rate_limit',
 ];
 export const SuccessStatus: SuccessStatus = 'SUCCESS';
 export const ErrorStatus: ErrorStatus = 'ERROR';

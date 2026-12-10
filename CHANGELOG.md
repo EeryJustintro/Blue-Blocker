@@ -11,6 +11,7 @@ Summary
 
 # Unreleased
 
+-   feat: queue page can export the whole block queue to a json file and clear it (with confirmation); import accepts the exported file and now skips bad entries instead of hanging on them
 -   feat: adjustable randomness for the block interval (0-100%, default 30%); each wait is drawn uniformly within the range and never under 1s
 -   feat: optional daily limit on blocked/muted accounts (rolling 24h, 0 = no limit); the queue pauses and shows one notice when it is reached
 -   feat: optional (off by default) check of replies under blue checkmark tweets, with a separate toggle for quoted tweets; first page only, one fetch per thread, randomized spacing, hourly cap (default 30, 0 = no limit), pauses on HTTP/API errors, never cascades

@@ -443,7 +443,8 @@ export function PopUserFromQueue(): Promise<BlockUser | null> {
 	);
 }
 
-export function WholeQueue(): Promise<BlockUser[]> {
+// limit: how many to return (oldest first). pass undefined for everything
+export function WholeQueue(limit: number | undefined = 10000): Promise<BlockUser[]> {
 	return ConnectDb()
 		.then(qdb => {
 			return new Promise<BlockUser[]>((resolve, reject) => {
@@ -453,7 +454,7 @@ export function WholeQueue(): Promise<BlockUser[]> {
 				const index = store.index('queue');
 				const req = index.getAll(
 					IDBKeyRange.bound(Number.MIN_VALUE, Number.MAX_VALUE),
-					10000,
+					limit,
 				);
 
 				req.onerror = reject;
@@ -485,4 +486,19 @@ export function QueueLength(): Promise<number> {
 		.catch(() =>
 			api.storage.local.get({ BlockQueue: [] }).then(items => items?.BlockQueue?.length),
 		);
+}
+
+// removes every user waiting to be blocked/muted. returns how many there were
+export async function ClearQueue(): Promise<number> {
+	const count = (await QueueLength()) ?? 0;
+	const qdb = await ConnectDb();
+	await new Promise<void>((resolve, reject) => {
+		const transaction = qdb.transaction([queueDbStore], 'readwrite');
+		transaction.onabort = transaction.onerror = reject;
+		transaction.objectStore(queueDbStore).clear();
+		transaction.oncomplete = () => resolve();
+	});
+	// the pre-0.3.0 queue lived in local storage, and WholeQueue/QueueLength fall back to it
+	await api.storage.local.set({ BlockQueue: [] });
+	return count;
 }

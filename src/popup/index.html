@@ -18,6 +18,14 @@
 			users so far! (<span id="blocked-user-queue-length"></span> queued:
 			<a href="/src/pages/queue/index.html" target="_blank">view</a>)
 		</p>
+		<p class="queue-tools">
+			queue:
+			<a id="queue-export">export</a> ·
+			<label for="queue-import-file" id="queue-import">import</label>
+			<input type="file" id="queue-import-file" accept="application/json,.json" /> ·
+			<a id="queue-clear">clear</a>
+			<span id="queue-tools-status"></span>
+		</p>
 		<div class="tabs">
 			<a id="button-general">
 				<svg viewBox="0 0 24 24" fill="currentColor" class="material-icons">

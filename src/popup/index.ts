@@ -1,6 +1,7 @@
 import { api, DefaultOptions, logstr } from '../constants.js';
 import { abbreviate, commafy } from '../utilities.js';
 import { QueueLength } from '../background/db.js';
+import { ClearQueue, ExportQueue, ImportQueue } from '../queue_tools.js';
 import './style.css';
 
 function checkHandler(
@@ -465,5 +466,79 @@ document.addEventListener('DOMContentLoaded', () => {
 
 	QueueLength().then(count => {
 		blockedUserQueueLength.textContent = commafy(count);
+	});
+
+	// queue export / import / clear. these live here because the queue page can't be opened on mobile
+	const queueStatus = document.getElementById('queue-tools-status') as HTMLElement;
+	const refreshQueueLength = () =>
+		QueueLength().then(count => (blockedUserQueueLength.textContent = commafy(count)));
+	let statusTimeout: number | undefined;
+	const say = (text: string) => {
+		queueStatus.textContent = text;
+		clearTimeout(statusTimeout);
+		statusTimeout = setTimeout(() => (queueStatus.textContent = ''), 8e3) as unknown as number;
+	};
+
+	document.getElementById('queue-export')!.addEventListener('click', async () => {
+		try {
+			const count = await ExportQueue();
+			say(count ? `exported ${commafy(count)} users` : 'nothing to export, the queue is empty');
+		} catch (e) {
+			console.error(logstr, 'could not export queue:', e);
+			say('could not export the queue');
+		}
+	});
+
+	const importInput = document.getElementById('queue-import-file') as HTMLInputElement;
+	importInput.addEventListener('change', async () => {
+		const file = importInput.files?.[0];
+		if (!file) {
+			return;
+		}
+		say('importing...');
+		try {
+			const r = await ImportQueue(await file.text());
+			say(
+				`loaded ${commafy(r.loaded)} users (${commafy(r.failures)} failed, ${commafy(
+					r.safelisted,
+				)} safelisted)`,
+			);
+			refreshQueueLength();
+		} catch (e) {
+			console.error(logstr, 'could not import queue:', e);
+			say((e as Error)?.message || 'could not import the file');
+		} finally {
+			importInput.value = ''; // so picking the same file again still fires
+		}
+	});
+
+	// clearing asks for a second tap rather than a confirm() dialog, which mobile popups can suppress
+	const clearButton = document.getElementById('queue-clear') as HTMLElement;
+	let clearArmed: number | undefined;
+	clearButton.addEventListener('click', async () => {
+		if (clearArmed === undefined) {
+			const count = await QueueLength();
+			if (!count) {
+				say('the queue is already empty');
+				return;
+			}
+			clearButton.textContent = `tap again to clear ${commafy(count)}`;
+			clearArmed = setTimeout(() => {
+				clearButton.textContent = 'clear';
+				clearArmed = undefined;
+			}, 5e3) as unknown as number;
+			return;
+		}
+		clearTimeout(clearArmed);
+		clearArmed = undefined;
+		clearButton.textContent = 'clear';
+		try {
+			const cleared = await ClearQueue();
+			say(`cleared ${commafy(cleared)} users from the queue`);
+			refreshQueueLength();
+		} catch (e) {
+			console.error(logstr, 'could not clear queue:', e);
+			say('could not clear the queue');
+		}
 	});
 });

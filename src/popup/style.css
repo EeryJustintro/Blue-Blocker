@@ -107,6 +107,29 @@ h2 img {
 	margin-bottom: 0.25em;
 }
 
+/* export / import / clear for the queue */
+.queue-tools {
+	text-align: center;
+	color: var(--subtle);
+	font-size: 0.85em;
+	margin: 0 0 0.5em;
+}
+.queue-tools a,
+.queue-tools label {
+	display: inline;
+	color: var(--textcolor);
+	cursor: pointer;
+	text-decoration: underline;
+}
+.queue-tools a:hover,
+.queue-tools label:hover {
+	color: var(--interact);
+}
+#queue-tools-status {
+	display: block;
+	min-height: 1.2em;
+}
+
 .tabs {
 	background: var(--bg2color);
 	position: -webkit-sticky;

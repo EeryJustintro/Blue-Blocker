@@ -1,6 +1,7 @@
 import { commafy, FormatLegacyName, UsernameElement } from '../../utilities';
 import { api, logstr } from '../../constants';
-import { AddUserToQueue, ClearQueue, ConnectDb, queueDbStore, WholeQueue } from '../../background/db';
+import { ClearQueue, ConnectDb, queueDbStore, WholeQueue } from '../../background/db';
+import { ExportQueue, ImportQueue } from '../../queue_tools';
 import '../style.css';
 import './style.css';
 
@@ -106,33 +107,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
 	document.getElementById('export-button')!.addEventListener('click', async () => {
 		try {
-			// everything, not just the 10,000 the page displays. the format is the one import reads
-			// the queue pops its first entry next, and import adds users in file order (last added =
-			// popped first), so the file is written back to front to keep the order after a re-import
-			const users = (await WholeQueue(undefined)).reverse().map(u => {
-				const out: BlockUser = {
-					user_id: u.user_id,
-					user: { name: u.user.name, screen_name: u.user.screen_name },
-					reason: u.reason,
-				};
-				if (u.external_reason) {
-					out.external_reason = u.external_reason;
-				}
-				return out;
-			});
-			if (users.length === 0) {
-				status.textContent = 'nothing to export, the queue is empty';
-				return;
-			}
-			const url = URL.createObjectURL(
-				new Blob([JSON.stringify(users, null, '\t')], { type: 'application/json' }),
-			);
-			const a = document.createElement('a');
-			a.href = url;
-			a.download = 'BlueBlockerQueue.json';
-			a.click();
-			setTimeout(() => URL.revokeObjectURL(url), 10e3);
-			status.textContent = `exported ${commafy(users.length)} users`;
+			const count = await ExportQueue();
+			status.textContent = count
+				? `exported ${commafy(count)} users`
+				: 'nothing to export, the queue is empty';
 		} catch (e) {
 			console.error(logstr, 'could not export queue:', e);
 			status.textContent = 'could not export the queue, see the console';
@@ -188,46 +166,10 @@ document.addEventListener('DOMContentLoaded', () => {
 			try {
 				// @ts-ignore
 				const payload = l.target.result as string;
-				const userList = JSON.parse(payload);
-				if (!Array.isArray(userList)) {
-					throw new Error('file must contain a json array of users');
-				}
-				const items = await api.storage.sync.get({ unblocked: {} });
-				const safelist = items.unblocked as { [k: string]: string | null };
-				for (const user of userList as BlockUser[]) {
-					// explicitly check to make sure all fields are populated. one bad entry
-					// is counted and skipped instead of abandoning the rest of the file
-					if (
-						user?.user_id === undefined ||
-						user?.user?.name === undefined ||
-						user?.user?.screen_name === undefined ||
-						user?.reason === undefined
-					) {
-						console.error(logstr, 'user object could not be processed:', user);
-						failures++;
-						continue;
-					}
-					if (safelist.hasOwnProperty(user.user_id)) {
-						safelisted++;
-						continue;
-					}
-					try {
-						await AddUserToQueue(user);
-						loaded++;
-					} catch (e) {
-						console.error(logstr, 'could not queue user:', user, e);
-						failures++;
-					}
-				}
-				console.log(
-					logstr,
-					'successfully loaded',
-					loaded,
-					'users into queue. failures:',
-					failures,
-					'safelisted (skipped):',
-					safelisted,
-				);
+				const r = await ImportQueue(payload);
+				loaded = r.loaded;
+				failures = r.failures;
+				safelisted = r.safelisted;
 				inputStatus.innerText = `loaded ${commafy(loaded)} users into queue (${commafy(
 					failures,
 				)} failures, ${commafy(safelisted)} safelisted)`;

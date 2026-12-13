@@ -11,6 +11,8 @@ Summary
 
 # Unreleased
 
+-   feat: limit how many replies are checked per blue checkmark tweet (default 10, 0 = the whole first page); fetched threads no longer check the focal tweet or X's "related tweets"
+-   feat: optional (off by default) check of the people who quote a blue checkmark tweet, with its own per-tweet limit; uses x.com's own quotes search, so one search has to be made on x.com first. shares the hourly fetch cap
 -   feat: export, import and clear the block queue from the popup (the queue page can't be opened on mobile); clearing asks for a second tap instead of a confirm dialog
 -   feat: queue page can export the whole block queue to a json file and clear it (with confirmation); import accepts the exported file and now skips bad entries instead of hanging on them
 -   feat: adjustable randomness for the block interval (0-100%, default 30%); each wait is drawn uniformly within the range and never under 1s

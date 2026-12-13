@@ -25,6 +25,9 @@ interface Config {
 	dailyBlockCap: number;
 	fetchReplies: boolean;
 	fetchQuotedReplies: boolean;
+	fetchQuoteTweets: boolean;
+	replyLimitPerTweet: number;
+	quoteLimitPerTweet: number;
 	hourlyFetchCap: number;
 	popupSize: number;
 	popupOpacity: number;
@@ -55,6 +58,9 @@ interface CompiledConfig {
 	dailyBlockCap: number;
 	fetchReplies: boolean;
 	fetchQuotedReplies: boolean;
+	fetchQuoteTweets: boolean;
+	replyLimitPerTweet: number;
+	quoteLimitPerTweet: number;
 	hourlyFetchCap: number;
 	popupSize: number;
 	popupOpacity: number;

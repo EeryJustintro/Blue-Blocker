@@ -151,8 +151,9 @@ function queueReplyFetches(tweet: any, config: CompiledConfig, promoted: boolean
 	// skip retweets and replies: the interesting thread is the original's
 	if (inner?.legacy?.retweeted_status_result || inner?.legacy?.in_reply_to_status_id_str) return;
 	const own = isBlueAuthored(result);
-	if (own) EnqueueReplyFetch(own);
-	if (config.fetchQuotedReplies) {
+	if (own && config.fetchReplies) EnqueueReplyFetch(own, 'replies');
+	if (own && config.fetchQuoteTweets) EnqueueReplyFetch(own, 'quotes');
+	if (config.fetchReplies && config.fetchQuotedReplies) {
 		for (const quoted of collectQuotedTweets(result)) {
 			const id = isBlueAuthored(quoted);
 			if (id) EnqueueReplyFetch(id);
@@ -179,7 +180,7 @@ export function ParseTimelineTweet(tweet: any, config: CompiledConfig, fetchRepl
 	}
 
 	try {
-		if (fetchReplies && config.fetchReplies) {
+		if (fetchReplies && (config.fetchReplies || config.fetchQuoteTweets)) {
 			queueReplyFetches(tweet, config, promoted);
 		}
 		const userResult =
@@ -247,10 +248,46 @@ export function ParseTimelineTweet(tweet: any, config: CompiledConfig, fetchRepl
 	}
 }
 
+// when `fetched` is given the response is one the extension requested itself: only the first
+// `limit` replies (or quote tweets) are checked, and nothing in it can queue another fetch
+export interface FetchedPage {
+	kind: 'replies' | 'quotes';
+	limit: number; // 0 = the whole page
+}
+
+const entryIdOf = (entry: any): string => String(entry?.entryId ?? entry?.entry_id ?? '');
+
+function limitFetchedEntries(entries: any[], fetched: FetchedPage): any[] {
+	const limit = Math.max(0, Math.floor(Number(fetched.limit) || 0));
+	if (fetched.kind === 'quotes') {
+		const quotes = entries.filter(en => entryIdOf(en).startsWith('tweet-'));
+		return limit > 0 ? quotes.slice(0, limit) : quotes;
+	}
+	// replies are the conversation threads. the focal tweet (already checked where it came from)
+	// and the "related tweets" module are not replies, so they are left out
+	const threads = entries.filter(en => entryIdOf(en).startsWith('conversationthread-'));
+	if (limit <= 0) return threads;
+	const kept: any[] = [];
+	let left = limit;
+	for (const thread of threads) {
+		if (left <= 0) break;
+		const items = thread?.content?.items;
+		if (Array.isArray(items)) {
+			thread.content.items = items.slice(0, left);
+			left -= thread.content.items.length;
+		} else {
+			left -= 1;
+		}
+		kept.push(thread);
+	}
+	return kept;
+}
+
 export function HandleInstructionsResponse(
 	e: CustomEvent<BlueBlockerEvent>,
 	body: Body,
 	config: CompiledConfig,
+	fetched?: FetchedPage,
 ) {
 	// pull the "instructions" object from the tweet
 	// try the known paths first, then fall back to searching for an "instructions" array
@@ -299,6 +336,9 @@ export function HandleInstructionsResponse(
 	}
 
 	tweets.entries = tweets.entries || [];
+	if (fetched) {
+		tweets.entries = limitFetchedEntries(tweets.entries, fetched);
+	}
 	if (isAddToModule) {
 		// wrap AddToModule info so the handler can treat it the same (and unwrap it below)
 		tweets.entries = [
@@ -311,7 +351,7 @@ export function HandleInstructionsResponse(
 		];
 	}
 
-	const fetchReplies = ReplyFetchEndpoints.has(e.detail.parsedUrl[1]);
+	const fetchReplies = !fetched && ReplyFetchEndpoints.has(e.detail.parsedUrl[1]);
 
 	// tweets object should now contain an array of all returned tweets
 	for (const tweet of tweets.entries) {

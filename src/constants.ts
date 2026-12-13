@@ -47,6 +47,9 @@ export const DefaultOptions: Config = {
 	fetchReplies: false,
 	// ...and also under tweets that those accounts' quote tweets point at
 	fetchQuotedReplies: false,
+	fetchQuoteTweets: false,
+	replyLimitPerTweet: 10,
+	quoteLimitPerTweet: 10,
 	// most reply fetches in any rolling hour. 0 = no limit
 	hourlyFetchCap: 30,
 	popupTimer: 10,

@@ -328,10 +328,17 @@ document.addEventListener('DOMContentLoaded', () => {
 			'fetchQuotedReplies',
 			{ optionName: 'none' },
 		);
-		// whole numbers >= 0, where 0 means no limit
+		checkHandler(
+			document.getElementById('fetch-quote-tweets') as HTMLInputElement,
+			config,
+			'fetchQuoteTweets',
+		);
+		// whole numbers >= 0, where 0 means no limit (or the whole page, for the per-tweet limits)
 		for (const [name, key] of [
 			['daily-block-cap', 'dailyBlockCap'],
 			['hourly-fetch-cap', 'hourlyFetchCap'],
+			['replies-per-tweet', 'replyLimitPerTweet'],
+			['quotes-per-tweet', 'quoteLimitPerTweet'],
 		] as const) {
 			inputMirror(name, config[key], e => {
 				const target = e.target as HTMLInputElement;

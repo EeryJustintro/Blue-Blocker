@@ -5,7 +5,7 @@ import { HandleInstructionsResponse } from '../parsers/instructions';
 import { HandleForYou } from '../parsers/timeline';
 import { HandleTypeahead } from '../parsers/search';
 import { HandleUnblock } from '../parsers/unblock';
-import { CaptureTweetDetailTemplate, RegisterReplyHandler } from '../models/reply_fetcher';
+import { CaptureTemplate, RegisterReplyHandler } from '../models/reply_fetcher';
 import './startup.ts';
 import { HandleRecommendations, HandleUserByScreenName } from '../parsers/user';
 
@@ -27,6 +27,9 @@ function compileConfig(config: Config): CompiledConfig {
 		dailyBlockCap: config.dailyBlockCap,
 		fetchReplies: config.fetchReplies,
 		fetchQuotedReplies: config.fetchQuotedReplies,
+		fetchQuoteTweets: config.fetchQuoteTweets,
+		replyLimitPerTweet: config.replyLimitPerTweet,
+		quoteLimitPerTweet: config.quoteLimitPerTweet,
 		hourlyFetchCap: config.hourlyFetchCap,
 		popupSize: config.popupSize,
 		popupOpacity: config.popupOpacity,
@@ -53,14 +56,20 @@ function compileConfig(config: Config): CompiledConfig {
 	} as CompiledConfig;
 }
 
-// replies we fetched ourselves go through the same parser as any TweetDetail response
-RegisterReplyHandler(body => {
+// pages we fetched ourselves (replies, quote tweets) go through the same parser as the ones x.com
+// requests, but trimmed to the per-tweet limit and unable to queue further fetches
+RegisterReplyHandler((body, kind) => {
 	api.storage.sync.get(DefaultOptions).then(_config => {
-		const parsedUrl = ['', 'TweetDetail'] as unknown as RegExpExecArray;
+		const config = _config as Config;
+		const parsedUrl = ['', kind === 'quotes' ? 'SearchTimeline' : 'TweetDetail'] as unknown as RegExpExecArray;
 		HandleInstructionsResponse(
 			{ detail: { parsedUrl } } as CustomEvent<BlueBlockerEvent>,
 			body,
-			compileConfig(_config as Config),
+			compileConfig(config),
+			{
+				kind,
+				limit: kind === 'quotes' ? config.quoteLimitPerTweet : config.replyLimitPerTweet,
+			},
 		);
 	});
 });
@@ -74,7 +83,9 @@ function eventHandler(e: CustomEvent<BlueBlockerEvent>) {
 	}
 
 	if (e.detail.parsedUrl[1] === 'TweetDetail') {
-		CaptureTweetDetailTemplate(String(e.detail.url));
+		CaptureTemplate('replies', String(e.detail.url));
+	} else if (e.detail.parsedUrl[1] === 'SearchTimeline') {
+		CaptureTemplate('quotes', String(e.detail.url));
 	}
 
 	api.storage.sync.get(DefaultOptions).then(_config => {

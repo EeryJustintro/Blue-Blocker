@@ -85,6 +85,7 @@
 		<input type="checkbox" id="skip-following-qrts">
 		<input type="checkbox" id="fetch-replies" />
 		<input type="checkbox" id="fetch-quoted-replies" />
+		<input type="checkbox" id="fetch-quote-tweets" />
 		<div class="tab" id="general">
 			<div class="option">
 				<label for="suspend-block-collection" name="suspend-block-collection">
@@ -184,7 +185,7 @@
 						<div></div>
 					</div>
 					<p>
-						check replies under blue checkmark tweets
+						check replies to blue tweets
 						<span title="Fetches the first page of replies to tweets by blue checkmark accounts and checks those replies too. Experimental: this makes extra requests to x.com.">(?)</span>
 					</p>
 				</label>
@@ -202,12 +203,42 @@
 				</div>
 				<div class="option">
 					<p>
-						∟ reply fetches per hour
-						<input type="number" min="0" step="1" name="hourly-fetch-cap" style="width: 5em" />
-						<span title="0 means no limit">(0 = no limit)</span>
+						∟ replies checked per tweet
+						<input type="number" min="0" step="1" name="replies-per-tweet" style="width: 5em" />
+						<span title="X returns about 15-20 replies per page, so anything above that is the whole page. 0 means the whole page.">(0 = whole page)</span>
 					</p>
-					<span name="hourly-fetch-cap-status"></span>
+					<span name="replies-per-tweet-status"></span>
 				</div>
+			</div>
+			<div class="option">
+				<label for="fetch-quote-tweets" name="fetch-quote-tweets">
+					<div class="checkmark">
+						<div></div>
+					</div>
+					<p>
+						check quotes of blue tweets
+						<span title="Fetches the first page of tweets that quote a blue checkmark account's tweet and checks their authors. Needs one search made on x.com first so there is a request to copy. Experimental.">(?)</span>
+					</p>
+				</label>
+				<span name="fetch-quote-tweets-status"></span>
+			</div>
+			<div name="fetch-quote-tweets-option">
+				<div class="option">
+					<p>
+						∟ quote tweets checked per tweet
+						<input type="number" min="0" step="1" name="quotes-per-tweet" style="width: 5em" />
+						<span title="0 means the whole first page">(0 = whole page)</span>
+					</p>
+					<span name="quotes-per-tweet-status"></span>
+				</div>
+			</div>
+			<div class="option">
+				<p>
+					reply / quote fetches per hour
+					<input type="number" min="0" step="1" name="hourly-fetch-cap" style="width: 5em" />
+					<span title="0 means no limit">(0 = no limit)</span>
+				</p>
+				<span name="hourly-fetch-cap-status"></span>
 			</div>
 			<div class="safelist">
 				<p name="safelist-status">

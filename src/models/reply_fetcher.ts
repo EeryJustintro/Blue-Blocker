@@ -14,7 +14,15 @@
 import { api, logstr } from '../constants';
 import { RateLimit } from '../utilities';
 
-const TemplateKey = 'TweetDetailTemplate';
+// two kinds of fetch, each copying a request x.com made itself:
+//  replies: the first page of a tweet's thread (TweetDetail)
+//  quotes:  the first page of tweets quoting it (SearchTimeline for quoted_tweet_id:<id>, which is
+//           what x.com's own "Quotes" view uses)
+export type FetchKind = 'replies' | 'quotes';
+const TemplateKeys: { [k in FetchKind]: string } = {
+	replies: 'TweetDetailTemplate',
+	quotes: 'SearchTimelineTemplate',
+};
 const MaxPending = 30;
 const AllowedHeaders = new Set([
 	'authorization',
@@ -29,13 +37,17 @@ const RateLimitPauseMs = 60 * 60e3;
 // stop for the session after this many failures in a row
 const MaxConsecutiveFailures = 3;
 
-export type ReplyResponseHandler = (body: any) => void;
+export type ReplyResponseHandler = (body: any, kind: FetchKind) => void;
 
 let handler: ReplyResponseHandler | null = null;
 let pumping = false;
 let failures = 0;
-let lastTemplateWrite = 0;
-const pending: string[] = [];
+const lastTemplateWrite: { [k in FetchKind]: number } = { replies: 0, quotes: 0 };
+interface PendingFetch {
+	kind: FetchKind;
+	id: string;
+}
+const pending: PendingFetch[] = [];
 const seen = new Set<string>();
 
 // the parser lives in a module that imports this one, so it registers itself instead of being imported
@@ -43,20 +55,23 @@ export function RegisterReplyHandler(h: ReplyResponseHandler) {
 	handler = h;
 }
 
-// remember the shape of a TweetDetail request x.com made. only the url is kept, never its cookies
-export function CaptureTweetDetailTemplate(url: string) {
+// remember the shape of a request x.com made. only the url is kept, never its cookies
+export function CaptureTemplate(kind: FetchKind, url: string) {
+	// a search made with POST has nothing to copy, the query lives in the url for GET only
+	if (!url.includes('variables=')) return;
 	const now = Date.now();
-	if (now - lastTemplateWrite < 60e3) return;
-	lastTemplateWrite = now;
-	api.storage.local.set({ [TemplateKey]: url }).catch(() => undefined);
+	if (now - lastTemplateWrite[kind] < 60e3) return;
+	lastTemplateWrite[kind] = now;
+	api.storage.local.set({ [TemplateKeys[kind]]: url }).catch(() => undefined);
 }
 
-export function EnqueueReplyFetch(tweetId: string | undefined) {
+export function EnqueueReplyFetch(tweetId: string | undefined, kind: FetchKind = 'replies') {
 	if (!tweetId || !/^\d+$/.test(tweetId)) return;
-	if (seen.has(tweetId) || pending.length >= MaxPending) return;
-	seen.add(tweetId);
+	const key = `${kind}:${tweetId}`;
+	if (seen.has(key) || pending.length >= MaxPending) return;
+	seen.add(key);
 	if (seen.size > 2000) seen.clear();
-	pending.push(tweetId);
+	pending.push({ kind, id: tweetId });
 	void pump();
 }
 
@@ -86,13 +101,39 @@ export function BuildDetailUrl(template: string, tweetId: string): string | null
 	return url.toString();
 }
 
+// the same for a quotes list: x.com's search for tweets quoting `tweetId`, first page
+export function BuildQuotesUrl(template: string, tweetId: string): string | null {
+	let url: URL;
+	try {
+		url = new URL(template, 'https://x.com');
+	} catch {
+		return null;
+	}
+	if (!/\/SearchTimeline$/.test(url.pathname)) return null;
+	let variables: any;
+	try {
+		variables = JSON.parse(url.searchParams.get('variables') ?? '');
+	} catch {
+		return null;
+	}
+	variables.rawQuery = `quoted_tweet_id:${tweetId}`;
+	variables.product = 'Top';
+	delete variables.cursor;
+	url.searchParams.set('variables', JSON.stringify(variables));
+	return url.toString();
+}
+
 async function pump() {
 	if (pumping) return;
 	pumping = true;
 	try {
 		while (pending.length > 0) {
-			const tweetId = pending[0];
-			const grant = await RateLimit({ op: 'reserve_fetch', tweetId });
+			const { kind, id } = pending[0];
+			// replies keep the plain tweet id so threads remembered by older versions still count
+			const grant = await RateLimit({
+				op: 'reserve_fetch',
+				tweetId: kind === 'replies' ? id : `q:${id}`,
+			});
 			if (!grant.allowed) {
 				if (grant.reason === 'duplicate') {
 					pending.shift();
@@ -109,7 +150,7 @@ async function pump() {
 				continue;
 			}
 			pending.shift();
-			await fetchReplies(tweetId);
+			await fetchPage(kind, id);
 			if (failures >= MaxConsecutiveFailures) {
 				pending.length = 0;
 				return;
@@ -123,16 +164,21 @@ async function pump() {
 	}
 }
 
-async function fetchReplies(tweetId: string) {
-	const stored = await api.storage.local.get({ [TemplateKey]: null, headers: {} });
-	const template = stored[TemplateKey] as string | null;
+async function fetchPage(kind: FetchKind, tweetId: string) {
+	const stored = await api.storage.local.get({ [TemplateKeys[kind]]: null, headers: {} });
+	const template = stored[TemplateKeys[kind]] as string | null;
 	if (!template) {
-		console.debug(logstr, 'reply fetch skipped: open a thread once so there is a request to copy');
+		console.debug(
+			logstr,
+			kind === 'replies'
+				? 'reply fetch skipped: open a thread once so there is a request to copy'
+				: 'quote fetch skipped: run a search once so there is a request to copy',
+		);
 		return;
 	}
-	const url = BuildDetailUrl(template, tweetId);
+	const url = (kind === 'replies' ? BuildDetailUrl : BuildQuotesUrl)(template, tweetId);
 	if (!url) {
-		console.error(logstr, 'reply fetch skipped: stored TweetDetail template is not usable');
+		console.error(logstr, `${kind} fetch skipped: stored template is not usable`);
 		return;
 	}
 	const headers: { [k: string]: string } = {};
@@ -142,7 +188,7 @@ async function fetchReplies(tweetId: string) {
 	const csrf = csrfFromCookie();
 	if (csrf) headers['x-csrf-token'] = csrf;
 
-	console.log(logstr, `fetching first page of replies for tweet ${tweetId}`);
+	console.log(logstr, `fetching first page of ${kind} for tweet ${tweetId}`);
 	try {
 		const response = await fetch(url, { method: 'GET', headers, credentials: 'include' });
 		if (!response.ok) {
@@ -160,7 +206,7 @@ async function fetchReplies(tweetId: string) {
 			return;
 		}
 		failures = 0;
-		handler?.(body);
+		handler?.(body, kind);
 	} catch (error) {
 		failures++;
 		console.error(logstr, 'reply fetch failed', error);

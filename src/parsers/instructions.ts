@@ -2,7 +2,7 @@ import { api, logstr, EventKey, ErrorEvent } from '../constants';
 import { BlockBlueVerified } from '../shared';
 import { getScreenName, getUserName, isFollowing } from '../utilities';
 import { findInstructions, normalizeInstructions, normalizeItem, normalizeUser } from './normalize';
-import { EnqueueReplyFetch } from '../models/reply_fetcher';
+import { EnqueueReplyFetch, MarkThreadFetched } from '../models/reply_fetcher';
 import { indexUsers, resetStubStats, stubStats } from './user_cache';
 // This file contains a bit of a special case for responses. many responses
 // on twitter contain a shared type stored in an "instructions" key within
@@ -151,13 +151,58 @@ function queueReplyFetches(tweet: any, config: CompiledConfig, promoted: boolean
 	// skip retweets and replies: the interesting thread is the original's
 	if (inner?.legacy?.retweeted_status_result || inner?.legacy?.in_reply_to_status_id_str) return;
 	const own = isBlueAuthored(result);
-	if (own && config.fetchReplies) EnqueueReplyFetch(own, 'replies');
-	if (own && config.fetchQuoteTweets) EnqueueReplyFetch(own, 'quotes');
-	if (config.fetchReplies && config.fetchQuotedReplies) {
-		for (const quoted of collectQuotedTweets(result)) {
-			const id = isBlueAuthored(quoted);
-			if (id) EnqueueReplyFetch(id);
+	if (own) enqueueFor(own, config, false);
+	for (const quoted of collectQuotedTweets(result)) {
+		const id = isBlueAuthored(quoted);
+		if (id) enqueueFor(id, config, true);
+	}
+}
+
+// queue what the toggles ask for about one blue checkmark tweet. a tweet that is only quoted by
+// the one being looked at needs "also for tweets they quote" on as well
+function enqueueFor(id: string, config: CompiledConfig, quoted: boolean) {
+	if (quoted && !config.fetchQuotedReplies) return;
+	if (config.fetchReplies) EnqueueReplyFetch(id, 'replies');
+	if (config.fetchQuoteTweets) EnqueueReplyFetch(id, 'quotes');
+}
+
+// a thread the user opened. x.com loads its first page and everything in it is checked as usual;
+// this adds what the toggles ask for on top: more replies if the limit is higher than that page
+// held, the people quoting the tweet, and the same for the tweet it quotes
+function queueOpenedTweet(e: CustomEvent<BlueBlockerEvent>, entries: any[], config: CompiledConfig) {
+	if (!config.fetchReplies && !config.fetchQuoteTweets) return;
+	let variables: any;
+	try {
+		variables = JSON.parse(
+			new URL(String(e.detail.url), 'https://x.com').searchParams.get('variables') ?? '',
+		);
+	} catch {
+		return;
+	}
+	// a request with a cursor is the user scrolling an already opened thread, not opening one
+	if (!variables?.focalTweetId || variables.cursor) return;
+	const focalId = String(variables.focalTweetId);
+	const focal = entries.find(en => entryIdOf(en) === `tweet-${focalId}`);
+	const itemContent = focal?.content?.itemContent;
+	if (!itemContent || itemContent.promotedMetadata || itemContent.promoted_metadata) return;
+	const result = itemContent.tweet_results?.result;
+
+	const id = isBlueAuthored(result);
+	if (id) {
+		if (config.fetchReplies) {
+			void MarkThreadFetched(id);
+			const limit = Math.max(0, Math.floor(Number(config.replyLimitPerTweet) || 0));
+			const count = countReplies(entries);
+			const cursor = nextCursorOf(entries);
+			if (limit > 0 && count > 0 && count < limit && cursor) {
+				EnqueueReplyFetch(id, 'replies', { cursor, remaining: limit - count, page: 2 });
+			}
 		}
+		if (config.fetchQuoteTweets) EnqueueReplyFetch(id, 'quotes');
+	}
+	for (const quoted of collectQuotedTweets(result)) {
+		const qid = isBlueAuthored(quoted);
+		if (qid) enqueueFor(qid, config, true);
 	}
 }
 
@@ -253,9 +298,34 @@ export function ParseTimelineTweet(tweet: any, config: CompiledConfig, fetchRepl
 export interface FetchedPage {
 	kind: 'replies' | 'quotes';
 	limit: number; // 0 = the whole page
+	// filled in: how many were kept, and the cursor of the next page if there is one
+	result?: { checked: number; cursor?: string };
 }
 
 const entryIdOf = (entry: any): string => String(entry?.entryId ?? entry?.entry_id ?? '');
+
+// where the next page of a timeline starts, if it has one
+function nextCursorOf(entries: any[]): string | undefined {
+	for (const en of entries) {
+		const c = en?.content;
+		const type = c?.cursorType ?? c?.cursor_type;
+		if (entryIdOf(en).startsWith('cursor-') && typeof c?.value === 'string' && type !== 'Top') {
+			return c.value;
+		}
+	}
+	return undefined;
+}
+
+// replies in a thread page: the items of its conversation threads
+function countReplies(entries: any[]): number {
+	let n = 0;
+	for (const en of entries) {
+		if (!entryIdOf(en).startsWith('conversationthread-')) continue;
+		const items = en?.content?.items;
+		n += Array.isArray(items) ? items.length : 1;
+	}
+	return n;
+}
 
 function limitFetchedEntries(entries: any[], fetched: FetchedPage): any[] {
 	const limit = Math.max(0, Math.floor(Number(fetched.limit) || 0));
@@ -337,7 +407,19 @@ export function HandleInstructionsResponse(
 
 	tweets.entries = tweets.entries || [];
 	if (fetched) {
-		tweets.entries = limitFetchedEntries(tweets.entries, fetched);
+		const everything = tweets.entries;
+		tweets.entries = limitFetchedEntries(everything, fetched);
+		if (fetched.result) {
+			fetched.result.cursor = nextCursorOf(everything);
+			fetched.result.checked =
+				fetched.kind === 'quotes' ? tweets.entries.length : countReplies(tweets.entries);
+		}
+	} else if (e.detail.parsedUrl[1] === 'TweetDetail') {
+		try {
+			queueOpenedTweet(e, tweets.entries, config);
+		} catch (error) {
+			console.error(logstr, 'could not queue fetches for the opened tweet', error);
+		}
 	}
 	if (isAddToModule) {
 		// wrap AddToModule info so the handler can treat it the same (and unwrap it below)

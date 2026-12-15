@@ -12,6 +12,7 @@ export type RateLimitRequest =
 	| { op: 'check_block' }
 	| { op: 'record_block' }
 	| { op: 'reserve_fetch'; tweetId: string }
+	| { op: 'mark_fetched'; tweetId: string }
 	| { op: 'pause_fetch'; ms: number; reason: string };
 
 export interface RateLimitResult {
@@ -156,6 +157,17 @@ async function reserveFetch(now: number, tweetId: string): Promise<RateLimitResu
 	return { allowed: true, used: inLastHour.length + 1, cap };
 }
 
+// a thread the user opened themselves: x.com already loaded its first page, so it needs no fetch
+async function markFetched(tweetId: string): Promise<RateLimitResult> {
+	const items = await api.storage.local.get({ [FetchedKey]: [] });
+	const fetched = items[FetchedKey] as string[];
+	if (!fetched.includes(tweetId)) {
+		fetched.push(tweetId);
+		await api.storage.local.set({ [FetchedKey]: fetched.slice(-MaxRememberedTweets) });
+	}
+	return { allowed: true };
+}
+
 async function pauseFetch(now: number, ms: number): Promise<RateLimitResult> {
 	const items = await api.storage.local.get({ [FetchStateKey]: { nextAt: 0, pausedUntil: 0 } });
 	const state = items[FetchStateKey] as FetchState;
@@ -175,6 +187,8 @@ export function HandleRateLimit(request: RateLimitRequest): Promise<RateLimitRes
 				return recordBlock(now);
 			case 'reserve_fetch':
 				return reserveFetch(now, String(request.tweetId));
+			case 'mark_fetched':
+				return markFetched(String(request.tweetId));
 			case 'pause_fetch':
 				return pauseFetch(now, Math.max(0, Number(request.ms) || 0));
 			default:

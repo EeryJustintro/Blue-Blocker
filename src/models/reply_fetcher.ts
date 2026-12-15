@@ -37,7 +37,22 @@ const RateLimitPauseMs = 60 * 60e3;
 // stop for the session after this many failures in a row
 const MaxConsecutiveFailures = 3;
 
-export type ReplyResponseHandler = (body: any, kind: FetchKind) => void;
+// what the parser found in a page we fetched: how many replies/quotes it checked, and where the
+// next page starts. `limit` is the number to reach in total (0 = the first page is all we want)
+export interface FetchedInfo {
+	checked: number;
+	cursor?: string;
+	limit: number;
+}
+// remaining: on a follow-up page, how many more are still wanted
+export type ReplyResponseHandler = (
+	body: any,
+	kind: FetchKind,
+	remaining?: number,
+) => Promise<FetchedInfo | void> | FetchedInfo | void;
+
+// a thread is never followed past this many pages in total, however high the limit is set
+const MaxPages = 4;
 
 let handler: ReplyResponseHandler | null = null;
 let pumping = false;
@@ -46,6 +61,10 @@ const lastTemplateWrite: { [k in FetchKind]: number } = { replies: 0, quotes: 0 
 interface PendingFetch {
 	kind: FetchKind;
 	id: string;
+	// follow-up pages: where to start and how many more are wanted
+	cursor?: string;
+	remaining?: number;
+	page: number;
 }
 const pending: PendingFetch[] = [];
 const seen = new Set<string>();
@@ -65,14 +84,27 @@ export function CaptureTemplate(kind: FetchKind, url: string) {
 	api.storage.local.set({ [TemplateKeys[kind]]: url }).catch(() => undefined);
 }
 
-export function EnqueueReplyFetch(tweetId: string | undefined, kind: FetchKind = 'replies') {
+export function EnqueueReplyFetch(
+	tweetId: string | undefined,
+	kind: FetchKind = 'replies',
+	next: { cursor?: string; remaining?: number; page?: number } = {},
+) {
 	if (!tweetId || !/^\d+$/.test(tweetId)) return;
-	const key = `${kind}:${tweetId}`;
+	const page = next.page ?? 1;
+	if (page > MaxPages) return;
+	const key = `${kind}:${tweetId}${page > 1 ? ':' + page : ''}`;
 	if (seen.has(key) || pending.length >= MaxPending) return;
 	seen.add(key);
 	if (seen.size > 2000) seen.clear();
-	pending.push({ kind, id: tweetId });
+	pending.push({ kind, id: tweetId, cursor: next.cursor, remaining: next.remaining, page });
 	void pump();
+}
+
+// the user opened this thread, so x.com loaded its first page and the extension checked it.
+// remember that, so the first page isn't fetched again from a timeline later
+export async function MarkThreadFetched(tweetId: string) {
+	seen.add(`replies:${tweetId}`);
+	await RateLimit({ op: 'mark_fetched', tweetId });
 }
 
 function csrfFromCookie(): string | null {
@@ -80,8 +112,12 @@ function csrfFromCookie(): string | null {
 	return match ? match[1] : null;
 }
 
-// build a first page request for `tweetId` out of the url x.com used for some other thread
-export function BuildDetailUrl(template: string, tweetId: string): string | null {
+// build a request for the first page (or the page at `cursor`) of `tweetId` out of the url x.com used for some other thread
+export function BuildDetailUrl(
+	template: string,
+	tweetId: string,
+	cursor?: string,
+): string | null {
 	let url: URL;
 	try {
 		url = new URL(template, 'https://x.com');
@@ -96,13 +132,21 @@ export function BuildDetailUrl(template: string, tweetId: string): string | null
 		return null;
 	}
 	variables.focalTweetId = tweetId;
-	delete variables.cursor;
+	if (cursor) {
+		variables.cursor = cursor;
+	} else {
+		delete variables.cursor;
+	}
 	url.searchParams.set('variables', JSON.stringify(variables));
 	return url.toString();
 }
 
 // the same for a quotes list: x.com's search for tweets quoting `tweetId`, first page
-export function BuildQuotesUrl(template: string, tweetId: string): string | null {
+export function BuildQuotesUrl(
+	template: string,
+	tweetId: string,
+	cursor?: string,
+): string | null {
 	let url: URL;
 	try {
 		url = new URL(template, 'https://x.com');
@@ -118,7 +162,11 @@ export function BuildQuotesUrl(template: string, tweetId: string): string | null
 	}
 	variables.rawQuery = `quoted_tweet_id:${tweetId}`;
 	variables.product = 'Top';
-	delete variables.cursor;
+	if (cursor) {
+		variables.cursor = cursor;
+	} else {
+		delete variables.cursor;
+	}
 	url.searchParams.set('variables', JSON.stringify(variables));
 	return url.toString();
 }
@@ -128,11 +176,13 @@ async function pump() {
 	pumping = true;
 	try {
 		while (pending.length > 0) {
-			const { kind, id } = pending[0];
-			// replies keep the plain tweet id so threads remembered by older versions still count
+			const job = pending[0];
+			const { kind, id } = job;
+			// replies keep the plain tweet id so threads remembered by older versions still count.
+			// later pages get their own key, so they are not mistaken for the first page
 			const grant = await RateLimit({
 				op: 'reserve_fetch',
-				tweetId: kind === 'replies' ? id : `q:${id}`,
+				tweetId: (kind === 'replies' ? id : `q:${id}`) + (job.page > 1 ? `#${job.page}` : ''),
 			});
 			if (!grant.allowed) {
 				if (grant.reason === 'duplicate') {
@@ -150,7 +200,7 @@ async function pump() {
 				continue;
 			}
 			pending.shift();
-			await fetchPage(kind, id);
+			await fetchPage(job);
 			if (failures >= MaxConsecutiveFailures) {
 				pending.length = 0;
 				return;
@@ -164,7 +214,8 @@ async function pump() {
 	}
 }
 
-async function fetchPage(kind: FetchKind, tweetId: string) {
+async function fetchPage(job: PendingFetch) {
+	const { kind, id: tweetId } = job;
 	const stored = await api.storage.local.get({ [TemplateKeys[kind]]: null, headers: {} });
 	const template = stored[TemplateKeys[kind]] as string | null;
 	if (!template) {
@@ -176,7 +227,7 @@ async function fetchPage(kind: FetchKind, tweetId: string) {
 		);
 		return;
 	}
-	const url = (kind === 'replies' ? BuildDetailUrl : BuildQuotesUrl)(template, tweetId);
+	const url = (kind === 'replies' ? BuildDetailUrl : BuildQuotesUrl)(template, tweetId, job.cursor);
 	if (!url) {
 		console.error(logstr, `${kind} fetch skipped: stored template is not usable`);
 		return;
@@ -188,7 +239,10 @@ async function fetchPage(kind: FetchKind, tweetId: string) {
 	const csrf = csrfFromCookie();
 	if (csrf) headers['x-csrf-token'] = csrf;
 
-	console.log(logstr, `fetching first page of ${kind} for tweet ${tweetId}`);
+	console.log(
+		logstr,
+		`fetching ${job.page > 1 ? 'page ' + job.page : 'first page'} of ${kind} for tweet ${tweetId}`,
+	);
 	try {
 		const response = await fetch(url, { method: 'GET', headers, credentials: 'include' });
 		if (!response.ok) {
@@ -206,7 +260,15 @@ async function fetchPage(kind: FetchKind, tweetId: string) {
 			return;
 		}
 		failures = 0;
-		handler?.(body, kind);
+		const info = await handler?.(body, kind, job.remaining);
+		// the limit is more than this page held: ask for the next one, up to the page maximum
+		if (info && info.limit > 0 && info.checked > 0 && info.checked < info.limit && info.cursor) {
+			EnqueueReplyFetch(tweetId, kind, {
+				cursor: info.cursor,
+				remaining: info.limit - info.checked,
+				page: job.page + 1,
+			});
+		}
 	} catch (error) {
 		failures++;
 		console.error(logstr, 'reply fetch failed', error);

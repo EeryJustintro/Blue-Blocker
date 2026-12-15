@@ -11,6 +11,9 @@ Summary
 
 # Unreleased
 
+-   feat: tweets the user opens are covered too: if a blue checkmark tweet's thread is opened, its quotes are fetched (when enabled) and more reply pages are requested when the per-tweet reply limit is higher than the page held; the same applies to the tweet it quotes ("also for tweets they quote")
+-   feat: a per-tweet limit higher than the first page now follows the cursor for further pages (4 pages at most, each counted against the hourly cap); 0 means the first page only
+-   change: "also for tweets they quote" now covers both replies and quote tweets of the quoted tweet
 -   feat: limit how many replies are checked per blue checkmark tweet (default 10, 0 = the whole first page); fetched threads no longer check the focal tweet or X's "related tweets"
 -   feat: optional (off by default) check of the people who quote a blue checkmark tweet, with its own per-tweet limit; uses x.com's own quotes search, so one search has to be made on x.com first. shares the hourly fetch cap
 -   feat: export, import and clear the block queue from the popup (the queue page can't be opened on mobile); clearing asks for a second tap instead of a confirm dialog

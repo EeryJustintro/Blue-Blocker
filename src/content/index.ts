@@ -58,20 +58,23 @@ function compileConfig(config: Config): CompiledConfig {
 
 // pages we fetched ourselves (replies, quote tweets) go through the same parser as the ones x.com
 // requests, but trimmed to the per-tweet limit and unable to queue further fetches
-RegisterReplyHandler((body, kind) => {
-	api.storage.sync.get(DefaultOptions).then(_config => {
-		const config = _config as Config;
-		const parsedUrl = ['', kind === 'quotes' ? 'SearchTimeline' : 'TweetDetail'] as unknown as RegExpExecArray;
-		HandleInstructionsResponse(
-			{ detail: { parsedUrl } } as CustomEvent<BlueBlockerEvent>,
-			body,
-			compileConfig(config),
-			{
-				kind,
-				limit: kind === 'quotes' ? config.quoteLimitPerTweet : config.replyLimitPerTweet,
-			},
-		);
-	});
+RegisterReplyHandler(async (body, kind, remaining) => {
+	const config = (await api.storage.sync.get(DefaultOptions)) as Config;
+	const configured = Math.max(
+		0,
+		Math.floor(Number(kind === 'quotes' ? config.quoteLimitPerTweet : config.replyLimitPerTweet) || 0),
+	);
+	const limit = remaining ?? configured;
+	const result: { checked: number; cursor?: string } = { checked: 0 };
+	const parsedUrl = ['', kind === 'quotes' ? 'SearchTimeline' : 'TweetDetail'] as unknown as RegExpExecArray;
+	HandleInstructionsResponse(
+		{ detail: { parsedUrl } } as CustomEvent<BlueBlockerEvent>,
+		body,
+		compileConfig(config),
+		{ kind, limit, result },
+	);
+	// a limit of 0 means the first page is all that is wanted, so there is nothing to follow up on
+	return { checked: result.checked, cursor: result.cursor, limit: configured > 0 ? limit : 0 };
 });
 
 function eventHandler(e: CustomEvent<BlueBlockerEvent>) {

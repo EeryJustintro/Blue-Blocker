@@ -28,6 +28,8 @@ interface Config {
 	fetchQuoteTweets: boolean;
 	replyLimitPerTweet: number;
 	quoteLimitPerTweet: number;
+	replyMaxPages: number;
+	quoteMaxPages: number;
 	hourlyFetchCap: number;
 	popupSize: number;
 	popupOpacity: number;
@@ -61,6 +63,8 @@ interface CompiledConfig {
 	fetchQuoteTweets: boolean;
 	replyLimitPerTweet: number;
 	quoteLimitPerTweet: number;
+	replyMaxPages: number;
+	quoteMaxPages: number;
 	hourlyFetchCap: number;
 	popupSize: number;
 	popupOpacity: number;

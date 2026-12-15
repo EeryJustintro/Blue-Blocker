@@ -339,10 +339,15 @@ document.addEventListener('DOMContentLoaded', () => {
 			['hourly-fetch-cap', 'hourlyFetchCap'],
 			['replies-per-tweet', 'replyLimitPerTweet'],
 			['quotes-per-tweet', 'quoteLimitPerTweet'],
+			['replies-max-pages', 'replyMaxPages'],
+			['quotes-max-pages', 'quoteMaxPages'],
 		] as const) {
+			// the page maximums count the first page, so 1 is the lowest that makes sense
+			const min = name.endsWith('max-pages') ? 1 : 0;
 			inputMirror(name, config[key], e => {
 				const target = e.target as HTMLInputElement;
-				const value = Math.max(0, Math.floor(Number(target.value) || 0));
+				const value = Math.min(Math.max(min, Math.floor(Number(target.value) || min)), 10);
+				target.value = String(value);
 				api.storage.sync
 					.set({ [key]: value })
 					.then(() => console.debug(logstr, 'saved value', value, 'in', `config.${key}`))

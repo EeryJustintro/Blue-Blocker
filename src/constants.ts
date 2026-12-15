@@ -50,6 +50,8 @@ export const DefaultOptions: Config = {
 	fetchQuoteTweets: false,
 	replyLimitPerTweet: 10,
 	quoteLimitPerTweet: 10,
+	replyMaxPages: 4,
+	quoteMaxPages: 4,
 	// most reply fetches in any rolling hour. 0 = no limit
 	hourlyFetchCap: 30,
 	popupTimer: 10,

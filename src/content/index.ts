@@ -30,6 +30,8 @@ function compileConfig(config: Config): CompiledConfig {
 		fetchQuoteTweets: config.fetchQuoteTweets,
 		replyLimitPerTweet: config.replyLimitPerTweet,
 		quoteLimitPerTweet: config.quoteLimitPerTweet,
+		replyMaxPages: config.replyMaxPages,
+		quoteMaxPages: config.quoteMaxPages,
 		hourlyFetchCap: config.hourlyFetchCap,
 		popupSize: config.popupSize,
 		popupOpacity: config.popupOpacity,
@@ -74,7 +76,13 @@ RegisterReplyHandler(async (body, kind, remaining) => {
 		{ kind, limit, result },
 	);
 	// a limit of 0 means the first page is all that is wanted, so there is nothing to follow up on
-	return { checked: result.checked, cursor: result.cursor, limit: configured > 0 ? limit : 0 };
+	const maxPages = Math.floor(Number(kind === 'quotes' ? config.quoteMaxPages : config.replyMaxPages) || 1);
+	return {
+		checked: result.checked,
+		cursor: result.cursor,
+		limit: configured > 0 ? limit : 0,
+		maxPages,
+	};
 });
 
 function eventHandler(e: CustomEvent<BlueBlockerEvent>) {

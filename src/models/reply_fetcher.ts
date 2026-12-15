@@ -43,6 +43,8 @@ export interface FetchedInfo {
 	checked: number;
 	cursor?: string;
 	limit: number;
+	// the most pages to fetch for one tweet, counting the first (the settings)
+	maxPages: number;
 }
 // remaining: on a follow-up page, how many more are still wanted
 export type ReplyResponseHandler = (
@@ -51,8 +53,8 @@ export type ReplyResponseHandler = (
 	remaining?: number,
 ) => Promise<FetchedInfo | void> | FetchedInfo | void;
 
-// a thread is never followed past this many pages in total, however high the limit is set
-const MaxPages = 4;
+// a thread is never followed past this many pages in total, whatever the settings say
+const AbsoluteMaxPages = 10;
 
 let handler: ReplyResponseHandler | null = null;
 let pumping = false;
@@ -107,7 +109,7 @@ export function EnqueueReplyFetch(
 ) {
 	if (!tweetId || !/^\d+$/.test(tweetId)) return;
 	const page = next.page ?? 1;
-	if (page > MaxPages) return;
+	if (page > AbsoluteMaxPages) return;
 	const key = `${kind}:${tweetId}${page > 1 ? ':' + page : ''}`;
 	if (seen.has(key)) {
 		console.debug(
@@ -327,15 +329,24 @@ async function fetchPage(job: PendingFetch) {
 					info.limit > 0 ? ` of a wanted ${info.limit}` : ''
 				}, ${info.cursor ? 'next page available' : 'no next page'}${
 					info.limit > 0 && info.checked > 0 && info.checked < info.limit && info.cursor
-						? job.page >= MaxPages
-							? `, but the ${MaxPages} page maximum is reached`
+						? job.page >= Math.min(info.maxPages, AbsoluteMaxPages)
+							? `, but the maximum of ${Math.min(info.maxPages, AbsoluteMaxPages)} page${
+									Math.min(info.maxPages, AbsoluteMaxPages) === 1 ? '' : 's'
+							  } is reached`
 							: ', requesting the next page'
 						: ''
 				}`,
 			);
 		}
 		// the limit is more than this page held: ask for the next one, up to the page maximum
-		if (info && info.limit > 0 && info.checked > 0 && info.checked < info.limit && info.cursor) {
+		if (
+			info &&
+			info.limit > 0 &&
+			info.checked > 0 &&
+			info.checked < info.limit &&
+			info.cursor &&
+			job.page < Math.min(info.maxPages, AbsoluteMaxPages)
+		) {
 			EnqueueReplyFetch(tweetId, kind, {
 				cursor: info.cursor,
 				remaining: info.limit - info.checked,

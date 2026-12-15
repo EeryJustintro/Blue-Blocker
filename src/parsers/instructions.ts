@@ -250,6 +250,8 @@ function queueOpenedTweet(e: CustomEvent<BlueBlockerEvent>, entries: any[], conf
 			let decision: string;
 			if (limit === 0) {
 				decision = 'limit is 0 (first page only), no more pages';
+			} else if (config.replyMaxPages < 2) {
+				decision = 'the page maximum is 1, no more pages';
 			} else if (count >= limit) {
 				decision = `the page already has enough (limit ${limit}), no more pages`;
 			} else if (count === 0) {

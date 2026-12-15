@@ -65,6 +65,16 @@ interface PendingFetch {
 	cursor?: string;
 	remaining?: number;
 	page: number;
+	// whose tweet it is and why it was picked, for the log only
+	who?: string;
+	note?: string;
+}
+
+// "replies of Name (@handle)'s tweet 123 (quoted by ...) page 2", the way the log names a fetch
+function describe(job: { kind: FetchKind; id: string; page: number; who?: string; note?: string }) {
+	return `${job.kind === 'quotes' ? 'quote tweets' : 'replies'} of ${
+		job.who ? job.who + "'s " : ''
+	}tweet ${job.id}${job.note ? ` (${job.note})` : ''}${job.page > 1 ? `, page ${job.page}` : ''}`;
 }
 const pending: PendingFetch[] = [];
 const seen = new Set<string>();
@@ -81,22 +91,53 @@ export function CaptureTemplate(kind: FetchKind, url: string) {
 	const now = Date.now();
 	if (now - lastTemplateWrite[kind] < 60e3) return;
 	lastTemplateWrite[kind] = now;
+	console.log(
+		logstr,
+		kind === 'replies'
+			? 'saved a thread request from x.com to copy for reply fetches'
+			: 'saved a search request from x.com to copy for quote tweet fetches',
+	);
 	api.storage.local.set({ [TemplateKeys[kind]]: url }).catch(() => undefined);
 }
 
 export function EnqueueReplyFetch(
 	tweetId: string | undefined,
 	kind: FetchKind = 'replies',
-	next: { cursor?: string; remaining?: number; page?: number } = {},
+	next: { cursor?: string; remaining?: number; page?: number; who?: string; note?: string } = {},
 ) {
 	if (!tweetId || !/^\d+$/.test(tweetId)) return;
 	const page = next.page ?? 1;
 	if (page > MaxPages) return;
 	const key = `${kind}:${tweetId}${page > 1 ? ':' + page : ''}`;
-	if (seen.has(key) || pending.length >= MaxPending) return;
+	if (seen.has(key)) {
+		console.debug(
+			logstr,
+			`already queued this session, not queueing ${describe({ kind, id: tweetId, page, ...next })}`,
+		);
+		return;
+	}
+	if (pending.length >= MaxPending) {
+		console.log(
+			logstr,
+			`fetch queue is full (${MaxPending}), not queueing ${describe({ kind, id: tweetId, page, ...next })}`,
+		);
+		return;
+	}
 	seen.add(key);
 	if (seen.size > 2000) seen.clear();
-	pending.push({ kind, id: tweetId, cursor: next.cursor, remaining: next.remaining, page });
+	pending.push({
+		kind,
+		id: tweetId,
+		cursor: next.cursor,
+		remaining: next.remaining,
+		page,
+		who: next.who,
+		note: next.note,
+	});
+	console.log(
+		logstr,
+		`queued a fetch of ${describe({ kind, id: tweetId, page, ...next })} (${pending.length} waiting)`,
+	);
 	void pump();
 }
 
@@ -186,20 +227,34 @@ async function pump() {
 			});
 			if (!grant.allowed) {
 				if (grant.reason === 'duplicate') {
+					console.log(logstr, `already fetched before, skipping ${describe(job)}`);
 					pending.shift();
 					continue;
 				}
 				if (grant.reason === 'cap' || grant.reason === 'paused') {
 					// nothing more can happen for a while, and the queue is only a convenience
-					console.debug(logstr, `reply fetch ${grant.reason}, dropping ${pending.length} queued`);
+					console.log(
+						logstr,
+						grant.reason === 'cap'
+							? `hourly fetch cap reached (${grant.used}/${grant.cap}), dropping ${pending.length} queued fetches. next slot in ${Math.ceil((grant.retryAfterMs ?? 0) / 60e3)}m`
+							: `fetching is paused for another ${Math.ceil((grant.retryAfterMs ?? 0) / 60e3)}m, dropping ${pending.length} queued fetches`,
+					);
 					pending.length = 0;
 					return;
 				}
 				// spacing: wait out the gap
+				console.log(
+					logstr,
+					`waiting ${((grant.retryAfterMs ?? 1000) / 1000).toFixed(1)}s (spacing between fetches) before fetching ${describe(job)}`,
+				);
 				await new Promise(r => setTimeout(r, (grant.retryAfterMs ?? 1000) + 250));
 				continue;
 			}
 			pending.shift();
+			console.log(
+			logstr,
+				`fetch slot granted for ${describe(job)}: ${grant.used}${grant.cap ? '/' + grant.cap : ''} this hour${grant.cap ? '' : ' (no limit)'}`,
+			);
 			await fetchPage(job);
 			if (failures >= MaxConsecutiveFailures) {
 				pending.length = 0;
@@ -241,17 +296,21 @@ async function fetchPage(job: PendingFetch) {
 
 	console.log(
 		logstr,
-		`fetching ${job.page > 1 ? 'page ' + job.page : 'first page'} of ${kind} for tweet ${tweetId}`,
+		`fetching ${job.page > 1 ? 'a further page' : 'the first page'} of ${describe(job)}`,
 	);
 	try {
 		const response = await fetch(url, { method: 'GET', headers, credentials: 'include' });
 		if (!response.ok) {
 			failures++;
 			const pause = response.status === 429 ? RateLimitPauseMs : ErrorPauseMs;
-			console.warn(logstr, `reply fetch got HTTP ${response.status}; pausing for ${pause / 60e3}m`);
+			console.warn(
+				logstr,
+				`fetch of ${describe(job)} got HTTP ${response.status}; pausing all fetches for ${pause / 60e3}m (${failures} failure${failures === 1 ? '' : 's'} in a row)`,
+			);
 			await RateLimit({ op: 'pause_fetch', ms: pause, reason: `http ${response.status}` });
 			return;
 		}
+		console.log(logstr, `HTTP ${response.status} for ${describe(job)}`);
 		const body = await response.json();
 		if (body?.errors || body?.error) {
 			failures++;
@@ -261,12 +320,28 @@ async function fetchPage(job: PendingFetch) {
 		}
 		failures = 0;
 		const info = await handler?.(body, kind, job.remaining);
+		if (info) {
+			console.log(
+				logstr,
+				`${describe(job)}: ${info.checked} checked${
+					info.limit > 0 ? ` of a wanted ${info.limit}` : ''
+				}, ${info.cursor ? 'next page available' : 'no next page'}${
+					info.limit > 0 && info.checked > 0 && info.checked < info.limit && info.cursor
+						? job.page >= MaxPages
+							? `, but the ${MaxPages} page maximum is reached`
+							: ', requesting the next page'
+						: ''
+				}`,
+			);
+		}
 		// the limit is more than this page held: ask for the next one, up to the page maximum
 		if (info && info.limit > 0 && info.checked > 0 && info.checked < info.limit && info.cursor) {
 			EnqueueReplyFetch(tweetId, kind, {
 				cursor: info.cursor,
 				remaining: info.limit - info.checked,
 				page: job.page + 1,
+				who: job.who,
+				note: job.note,
 			});
 		}
 	} catch (error) {

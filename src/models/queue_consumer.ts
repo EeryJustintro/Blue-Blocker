@@ -106,6 +106,13 @@ export class QueueConsumer {
 			// if we just got it, func will be null and we can schedule it
 			// if we already had it, it already finished or its waiting on queue
 			if (this._func_timeout === null) {
+				const delay = this._interval + this.entropy();
+				console.log(
+					logstr,
+					`next queue check in ${(delay / 1000).toFixed(1)}s (interval ${(
+						this._interval / 1000
+					).toFixed(1)}s, randomness ${Math.round(this._randomness * 100)}%)`,
+				);
 				this._func_timeout = setTimeout(
 					() =>
 						this.func()
@@ -114,7 +121,7 @@ export class QueueConsumer {
 								this.sync();
 							})
 							.catch(() => this.stop()),
-					this._interval + this.entropy(),
+					delay,
 				);
 			}
 			this._timeout = null; // set timeout to null, just for the running check in start
@@ -133,7 +140,7 @@ export class QueueConsumer {
 			// we're already running
 			return;
 		}
-		console.debug(logstr, 'queue consumer started');
+		console.log(logstr, 'queue consumer started');
 		this.sync();
 	}
 	stop() {
@@ -146,6 +153,6 @@ export class QueueConsumer {
 			this._func_timeout = null;
 		}
 		this.releaseCriticalPoint();
-		console.debug(logstr, 'queue consumer stopped');
+		console.log(logstr, 'queue consumer stopped');
 	}
 }

@@ -11,6 +11,8 @@ Summary
 
 # Unreleased
 
+-   feat: much more console logging. every reply/quote fetch says what it is fetching and whose tweet it is ("replies of Name (@handle)'s tweet 123 (quoted by ...)"), why it was queued or skipped, the HTTP result, how many were checked, and whether another page follows; plus per-response queueing summaries, the hourly/daily limit counts, spacing waits and the time until the next queue check
+-   fix: the log said "blocked" even when muting
 -   feat: tweets the user opens are covered too: if a blue checkmark tweet's thread is opened, its quotes are fetched (when enabled) and more reply pages are requested when the per-tweet reply limit is higher than the page held; the same applies to the tweet it quotes ("also for tweets they quote")
 -   feat: a per-tweet limit higher than the first page now follows the cursor for further pages (4 pages at most, each counted against the hourly cap); 0 means the first page only
 -   change: "also for tweets they quote" now covers both replies and quote tweets of the quoted tweet

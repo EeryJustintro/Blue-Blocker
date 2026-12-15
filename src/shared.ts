@@ -363,6 +363,10 @@ async function withinDailyLimit(): Promise<boolean> {
 	const budget = await RateLimit({ op: 'check_block' });
 	if (budget.allowed) {
 		dailyCapNoticeShown = false;
+		console.log(
+			logstr,
+			`daily limit: ${budget.used ?? 0} blocks/mutes in the last 24h, limit ${budget.cap || 'none'}`,
+		);
 		return true;
 	}
 	if (!dailyCapNoticeShown) {
@@ -391,6 +395,12 @@ function checkBlockQueue(): Promise<void> {
 					if (!item) {
 						return reject();
 					}
+					console.log(
+						logstr,
+						`block queue: handling ${FormatLegacyName(item.user)} (${
+							ReasonMap?.[item.reason] ?? item?.external_reason
+						})`,
+					);
 					// counts attempts rather than successes: that is what rate limits care about
 					RateLimit({ op: 'record_block' }).catch(error => console.error(logstr, error));
 					blockUser(item);
@@ -548,7 +558,7 @@ function blockUser(user: BlockUser, attempt = 1) {
 							AddUserBlockHistory(user).catch(e => console.error(logstr, e));
 							console.log(
 								logstr,
-								`blocked ${FormatLegacyName(user.user)} due to ${
+								`${config.mute ? 'muted' : 'blocked'} ${FormatLegacyName(user.user)} due to ${
 									ReasonMap?.[user.reason] ?? user?.external_reason
 								}.`,
 							);

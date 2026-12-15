@@ -354,11 +354,9 @@ document.addEventListener('DOMContentLoaded', () => {
 			// the page maximums count the first page, so 1 is the lowest that makes sense
 			const isMaxPages = name.endsWith('max-pages');
 			const min = isMaxPages ? 1 : 0;
-			// only the page maximums have an upper bound (10, the most the fetcher will ever follow)
-			const max = isMaxPages ? 10 : Number.MAX_SAFE_INTEGER;
 			inputMirror(name, config[key], e => {
 				const target = e.target as HTMLInputElement;
-				const value = Math.min(Math.max(min, Math.floor(Number(target.value) || min)), max);
+				const value = Math.max(min, Math.floor(Number(target.value) || min));
 				target.value = String(value);
 				api.storage.sync
 					.set({ [key]: value })

@@ -63,8 +63,6 @@ export type ReplyResponseHandler = (
 	remaining?: number,
 ) => Promise<FetchedInfo | void> | FetchedInfo | void;
 
-// a thread is never followed past this many pages in total, whatever the settings say
-const AbsoluteMaxPages = 10;
 
 let handler: ReplyResponseHandler | null = null;
 let pumping = false;
@@ -126,7 +124,6 @@ export function EnqueueReplyFetch(
 ) {
 	if (!tweetId || !/^\d+$/.test(tweetId)) return;
 	const page = next.page ?? 1;
-	if (page > AbsoluteMaxPages) return;
 	const key = `${kind}:${tweetId}${page > 1 ? ':' + page : ''}`;
 	if (seen.has(key)) {
 		console.debug(
@@ -354,9 +351,9 @@ async function fetchPage(job: PendingFetch) {
 					info.limit > 0 ? ` of a wanted ${info.limit}` : ''
 				}, ${info.cursor ? 'next page available' : 'no next page'}${
 					wantsMore(info) && info.cursor
-						? job.page >= Math.min(info.maxPages, AbsoluteMaxPages)
-							? `, but the maximum of ${Math.min(info.maxPages, AbsoluteMaxPages)} page${
-									Math.min(info.maxPages, AbsoluteMaxPages) === 1 ? '' : 's'
+						? job.page >= info.maxPages
+							? `, but the maximum of ${info.maxPages} page${
+									info.maxPages === 1 ? '' : 's'
 							  } is reached`
 							: ', requesting the next page'
 						: ''
@@ -371,7 +368,9 @@ async function fetchPage(job: PendingFetch) {
 			info &&
 			wantsMore(info) &&
 			info.cursor &&
-			job.page < Math.min(info.maxPages, AbsoluteMaxPages)
+			// a page that hands back the cursor it was asked for would be followed forever
+			info.cursor !== job.cursor &&
+			job.page < info.maxPages
 		) {
 			EnqueueReplyFetch(tweetId, kind, {
 				cursor: info.cursor,

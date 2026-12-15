@@ -333,12 +333,21 @@ document.addEventListener('DOMContentLoaded', () => {
 			config,
 			'fetchQuoteTweets',
 		);
+		checkHandler(
+			document.getElementById('fetch-dynamic') as HTMLInputElement,
+			config,
+			'fetchDynamic',
+			{ optionName: 'none' },
+		);
 		// whole numbers >= 0, where 0 means no limit (or the whole page, for the per-tweet limits)
 		for (const [name, key] of [
 			['daily-block-cap', 'dailyBlockCap'],
 			['hourly-fetch-cap', 'hourlyFetchCap'],
+			['fetch-queue-limit', 'fetchQueueLimit'],
 			['replies-per-tweet', 'replyLimitPerTweet'],
 			['quotes-per-tweet', 'quoteLimitPerTweet'],
+			['dynamic-min-verified', 'dynamicMinVerified'],
+			['auto-refresh-minutes', 'autoRefreshMinutes'],
 			['replies-max-pages', 'replyMaxPages'],
 			['quotes-max-pages', 'quoteMaxPages'],
 		] as const) {

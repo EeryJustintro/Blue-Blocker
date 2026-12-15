@@ -198,7 +198,7 @@ function enqueueFor(tweet: BlueTweet, config: CompiledConfig, quoted: boolean, n
 		return;
 	}
 	fetchStats.queued++;
-	const next = { who: tweet.who, note };
+	const next = { who: tweet.who, note, queueLimit: config.fetchQueueLimit };
 	if (config.fetchReplies) EnqueueReplyFetch(tweet.id, 'replies', next);
 	if (config.fetchQuoteTweets) EnqueueReplyFetch(tweet.id, 'quotes', next);
 }
@@ -241,28 +241,40 @@ function queueOpenedTweet(e: CustomEvent<BlueBlockerEvent>, entries: any[], conf
 		console.debug(logstr, tag, `tweet ${focalId} is not by a blue checkmark account`);
 	} else {
 		const { id, who } = blue;
-		const next = { who, note: 'opened by you' };
+		const next = { who, note: 'opened by you', queueLimit: config.fetchQueueLimit };
 		const limit = Math.max(0, Math.floor(Number(config.replyLimitPerTweet) || 0));
 		const count = countReplies(entries);
 		const cursor = nextCursorOf(entries);
 		if (config.fetchReplies) {
 			void MarkThreadFetched(id);
+			const verified = countBlueInPage(entries, 'replies');
 			let decision: string;
-			if (limit === 0) {
-				decision = 'limit is 0 (first page only), no more pages';
-			} else if (config.replyMaxPages < 2) {
+			if (config.replyMaxPages < 2) {
 				decision = 'the page maximum is 1, no more pages';
-			} else if (count >= limit) {
+			} else if (limit > 0 && count >= limit) {
 				decision = `the page already has enough (limit ${limit}), no more pages`;
 			} else if (count === 0) {
 				decision = 'no replies on the page, no more pages';
+			} else if (config.fetchDynamic && verified <= config.dynamicMinVerified) {
+				decision = `only ${verified} by blue accounts (stop at ${config.dynamicMinVerified} or fewer), no more pages`;
 			} else if (!cursor) {
 				decision = 'there is no next page';
 			} else {
-				decision = `limit ${limit} not reached, requesting page 2 for ${limit - count} more`;
-				EnqueueReplyFetch(id, 'replies', { cursor, remaining: limit - count, page: 2, ...next });
+				decision = `${limit > 0 ? `limit ${limit} not reached, ` : 'no limit, '}requesting page 2${
+					limit > 0 ? ` for ${limit - count} more` : ''
+				}`;
+				EnqueueReplyFetch(id, 'replies', {
+					cursor,
+					remaining: limit > 0 ? limit - count : undefined,
+					page: 2,
+					...next,
+				});
 			}
-			console.log(logstr, tag, `${who}'s tweet ${id}, ${count} replies on the page: ${decision}`);
+			console.log(
+				logstr,
+				tag,
+				`${who}'s tweet ${id}, ${count} replies on the page (${verified} by blue accounts): ${decision}`,
+			);
 		}
 		if (config.fetchQuoteTweets) {
 			console.log(logstr, tag, `${who}'s tweet ${id}: queueing its quote tweets`);
@@ -371,7 +383,7 @@ export interface FetchedPage {
 	kind: 'replies' | 'quotes';
 	limit: number; // 0 = the whole page
 	// filled in: how many were kept, and the cursor of the next page if there is one
-	result?: { checked: number; cursor?: string };
+	result?: { checked: number; cursor?: string; verified?: number };
 }
 
 const entryIdOf = (entry: any): string => String(entry?.entryId ?? entry?.entry_id ?? '');
@@ -386,6 +398,32 @@ function nextCursorOf(entries: any[]): string | undefined {
 		}
 	}
 	return undefined;
+}
+
+// whether a tweet's author has a blue checkmark
+function blueAuthored(tweetResult: any): boolean {
+	const t = tweetResult?.tweet ?? tweetResult;
+	const author = t?.core?.user_results?.result;
+	if (author?.__typename !== 'User') return false;
+	normalizeUser(author);
+	return !!author.is_blue_verified;
+}
+
+// blue checkmark replies (or quote tweets) in a page. x.com lists them first, so this is what
+// decides whether the pages after it are worth fetching
+function countBlueInPage(entries: any[], kind: 'replies' | 'quotes'): number {
+	let n = 0;
+	for (const en of entries) {
+		const id = entryIdOf(en);
+		if (kind === 'quotes') {
+			if (id.startsWith('tweet-') && blueAuthored(en?.content?.itemContent?.tweet_results?.result)) n++;
+		} else if (id.startsWith('conversationthread-')) {
+			for (const it of en?.content?.items ?? []) {
+				if (blueAuthored(it?.item?.itemContent?.tweet_results?.result)) n++;
+			}
+		}
+	}
+	return n;
 }
 
 // replies in a thread page: the items of its conversation threads
@@ -485,6 +523,8 @@ export function HandleInstructionsResponse(
 			fetched.result.cursor = nextCursorOf(everything);
 			fetched.result.checked =
 				fetched.kind === 'quotes' ? tweets.entries.length : countReplies(tweets.entries);
+			// counted over the whole page, not just the part inside the limit
+			fetched.result.verified = countBlueInPage(everything, fetched.kind);
 		}
 		console.log(
 			logstr,
@@ -494,7 +534,7 @@ export function HandleInstructionsResponse(
 				fetched.kind === 'quotes'
 					? everything.filter(en => entryIdOf(en).startsWith('tweet-')).length
 					: countReplies(everything.filter(en => entryIdOf(en).startsWith('conversationthread-')))
-			} (limit ${fetched.limit || 'none, whole page'}), next page ${
+			} (limit ${fetched.limit || 'none'}, ${countBlueInPage(everything, fetched.kind)} by blue accounts on the page), next page ${
 				nextCursorOf(everything) ? 'available' : 'none'
 			}`,
 		);

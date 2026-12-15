@@ -23,7 +23,9 @@ const TemplateKeys: { [k in FetchKind]: string } = {
 	replies: 'TweetDetailTemplate',
 	quotes: 'SearchTimelineTemplate',
 };
-const MaxPending = 30;
+// how many fetches may wait at once (the fetchQueueLimit setting, 0 = no limit). each call that
+// carries the setting updates it, follow-up pages reuse the last one seen
+let maxPending = 30;
 const AllowedHeaders = new Set([
 	'authorization',
 	'x-csrf-token',
@@ -37,6 +39,12 @@ const RateLimitPauseMs = 60 * 60e3;
 // stop for the session after this many failures in a row
 const MaxConsecutiveFailures = 3;
 
+// does the page fetched leave anything to ask for? a limit of 0 means no limit, so only the page
+// maximum (and the page itself, see `stop`) ends the paging then
+function wantsMore(info: FetchedInfo): boolean {
+	return !info.stop && info.checked > 0 && (info.limit === 0 || info.checked < info.limit);
+}
+
 // what the parser found in a page we fetched: how many replies/quotes it checked, and where the
 // next page starts. `limit` is the number to reach in total (0 = the first page is all we want)
 export interface FetchedInfo {
@@ -45,6 +53,8 @@ export interface FetchedInfo {
 	limit: number;
 	// the most pages to fetch for one tweet, counting the first (the settings)
 	maxPages: number;
+	// set when the page itself says the pages after it aren't worth fetching, and why
+	stop?: string;
 }
 // remaining: on a follow-up page, how many more are still wanted
 export type ReplyResponseHandler = (
@@ -105,7 +115,14 @@ export function CaptureTemplate(kind: FetchKind, url: string) {
 export function EnqueueReplyFetch(
 	tweetId: string | undefined,
 	kind: FetchKind = 'replies',
-	next: { cursor?: string; remaining?: number; page?: number; who?: string; note?: string } = {},
+	next: {
+		cursor?: string;
+		remaining?: number;
+		page?: number;
+		who?: string;
+		note?: string;
+		queueLimit?: number;
+	} = {},
 ) {
 	if (!tweetId || !/^\d+$/.test(tweetId)) return;
 	const page = next.page ?? 1;
@@ -118,10 +135,13 @@ export function EnqueueReplyFetch(
 		);
 		return;
 	}
-	if (pending.length >= MaxPending) {
+	if (next.queueLimit !== undefined) {
+		maxPending = Math.max(0, Math.floor(Number(next.queueLimit) || 0));
+	}
+	if (maxPending > 0 && pending.length >= maxPending) {
 		console.log(
 			logstr,
-			`fetch queue is full (${MaxPending}), not queueing ${describe({ kind, id: tweetId, page, ...next })}`,
+			`fetch queue is full (${maxPending}), not queueing ${describe({ kind, id: tweetId, page, ...next })}`,
 		);
 		return;
 	}
@@ -141,6 +161,11 @@ export function EnqueueReplyFetch(
 		`queued a fetch of ${describe({ kind, id: tweetId, page, ...next })} (${pending.length} waiting)`,
 	);
 	void pump();
+}
+
+// true while fetches are running or waiting their turn
+export function FetchesBusy(): boolean {
+	return pumping || pending.length > 0;
 }
 
 // the user opened this thread, so x.com loaded its first page and the extension checked it.
@@ -328,7 +353,7 @@ async function fetchPage(job: PendingFetch) {
 				`${describe(job)}: ${info.checked} checked${
 					info.limit > 0 ? ` of a wanted ${info.limit}` : ''
 				}, ${info.cursor ? 'next page available' : 'no next page'}${
-					info.limit > 0 && info.checked > 0 && info.checked < info.limit && info.cursor
+					wantsMore(info) && info.cursor
 						? job.page >= Math.min(info.maxPages, AbsoluteMaxPages)
 							? `, but the maximum of ${Math.min(info.maxPages, AbsoluteMaxPages)} page${
 									Math.min(info.maxPages, AbsoluteMaxPages) === 1 ? '' : 's'
@@ -339,17 +364,18 @@ async function fetchPage(job: PendingFetch) {
 			);
 		}
 		// the limit is more than this page held: ask for the next one, up to the page maximum
+		if (info?.stop) {
+			console.log(logstr, `not fetching further pages of ${describe(job)}: ${info.stop}`);
+		}
 		if (
 			info &&
-			info.limit > 0 &&
-			info.checked > 0 &&
-			info.checked < info.limit &&
+			wantsMore(info) &&
 			info.cursor &&
 			job.page < Math.min(info.maxPages, AbsoluteMaxPages)
 		) {
 			EnqueueReplyFetch(tweetId, kind, {
 				cursor: info.cursor,
-				remaining: info.limit - info.checked,
+				remaining: info.limit > 0 ? info.limit - info.checked : undefined,
 				page: job.page + 1,
 				who: job.who,
 				note: job.note,

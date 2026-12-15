@@ -86,6 +86,7 @@
 		<input type="checkbox" id="fetch-replies" />
 		<input type="checkbox" id="fetch-quoted-replies" />
 		<input type="checkbox" id="fetch-quote-tweets" />
+		<input type="checkbox" id="fetch-dynamic" />
 		<div class="tab" id="general">
 			<div class="option">
 				<label for="suspend-block-collection" name="suspend-block-collection">
@@ -205,7 +206,7 @@
 					<p>
 						∟ replies checked per tweet
 						<input type="number" min="0" step="1" name="replies-per-tweet" style="width: 5em" />
-						<span title="A page holds about 15-20 replies. A higher number makes extra requests for more pages (4 pages at most). 0 means the first page only.">(0 = first page)</span>
+						<span title="The most replies checked for one tweet, a hard limit. A page holds about 15-20, so a higher number makes extra requests for more pages (up to the max pages below). 0 means no limit: pages are followed up to the max pages.">(0 = no limit)</span>
 					</p>
 					<span name="replies-per-tweet-status"></span>
 				</div>
@@ -216,6 +217,25 @@
 						<span title="Most reply pages fetched for one tweet, counting the first. 1 means never ask for more than the first page.">(1 = first only)</span>
 					</p>
 					<span name="replies-max-pages-status"></span>
+				</div>
+				<div class="option">
+					<label for="fetch-dynamic" name="fetch-dynamic">
+						<div class="checkmark">
+							<div></div>
+						</div>
+						<p>
+							∟ stop early when a page has few blue replies
+							<span title="x.com lists replies by blue accounts first. When a fetched page has this few of them or fewer, the next pages are not requested.">(?)</span>
+						</p>
+					</label>
+					<span name="fetch-dynamic-status"></span>
+				</div>
+				<div class="option">
+					<p>
+						&nbsp;&nbsp;∟ stop at this many blue replies or fewer
+						<input type="number" min="0" step="1" name="dynamic-min-verified" style="width: 5em" />
+					</p>
+					<span name="dynamic-min-verified-status"></span>
 				</div>
 			</div>
 			<div class="option">
@@ -235,7 +255,7 @@
 					<p>
 						∟ quote tweets checked per tweet
 						<input type="number" min="0" step="1" name="quotes-per-tweet" style="width: 5em" />
-						<span title="A higher number than the first page holds makes extra requests for more pages (4 pages at most). 0 means the first page only.">(0 = first page)</span>
+						<span title="The most quote tweets checked for one tweet, a hard limit. A higher number than the first page holds makes extra requests for more pages (up to the max pages below). 0 means no limit: pages are followed up to the max pages.">(0 = no limit)</span>
 					</p>
 					<span name="quotes-per-tweet-status"></span>
 				</div>
@@ -255,6 +275,23 @@
 					<span title="0 means no limit">(0 = no limit)</span>
 				</p>
 				<span name="hourly-fetch-cap-status"></span>
+			</div>
+			<div class="option">
+				<p>
+					reload the page every
+					<input type="number" min="0" step="1" name="auto-refresh-minutes" style="width: 5em" />
+					minutes
+					<span title="A stopgap for an x.com tab that stops working after being left open for a long time. The reload waits while you are typing or fetches are running. 0 means never.">(0 = never)</span>
+				</p>
+				<span name="auto-refresh-minutes-status"></span>
+			</div>
+			<div class="option">
+				<p>
+					fetch queue size
+					<input type="number" min="0" step="1" name="fetch-queue-limit" style="width: 5em" />
+					<span title="How many reply/quote fetches may wait their turn in one tab. Extra ones are dropped. 0 means no limit.">(0 = no limit)</span>
+				</p>
+				<span name="fetch-queue-limit-status"></span>
 			</div>
 			<div class="safelist">
 				<p name="safelist-status">

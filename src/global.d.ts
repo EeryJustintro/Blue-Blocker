@@ -29,8 +29,12 @@ interface Config {
 	replyLimitPerTweet: number;
 	quoteLimitPerTweet: number;
 	replyMaxPages: number;
+	fetchDynamic: boolean;
+	dynamicMinVerified: number;
+	autoRefreshMinutes: number;
 	quoteMaxPages: number;
 	hourlyFetchCap: number;
+	fetchQueueLimit: number;
 	popupSize: number;
 	popupOpacity: number;
 }
@@ -64,8 +68,11 @@ interface CompiledConfig {
 	replyLimitPerTweet: number;
 	quoteLimitPerTweet: number;
 	replyMaxPages: number;
+	fetchDynamic: boolean;
+	dynamicMinVerified: number;
 	quoteMaxPages: number;
 	hourlyFetchCap: number;
+	fetchQueueLimit: number;
 	popupSize: number;
 	popupOpacity: number;
 }

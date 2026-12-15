@@ -7,6 +7,7 @@ import { HandleTypeahead } from '../parsers/search';
 import { HandleUnblock } from '../parsers/unblock';
 import { CaptureTemplate, RegisterReplyHandler } from '../models/reply_fetcher';
 import './startup.ts';
+import './auto_refresh';
 import { HandleRecommendations, HandleUserByScreenName } from '../parsers/user';
 
 function compileConfig(config: Config): CompiledConfig {
@@ -31,8 +32,11 @@ function compileConfig(config: Config): CompiledConfig {
 		replyLimitPerTweet: config.replyLimitPerTweet,
 		quoteLimitPerTweet: config.quoteLimitPerTweet,
 		replyMaxPages: config.replyMaxPages,
+		fetchDynamic: config.fetchDynamic,
+		dynamicMinVerified: config.dynamicMinVerified,
 		quoteMaxPages: config.quoteMaxPages,
 		hourlyFetchCap: config.hourlyFetchCap,
+		fetchQueueLimit: config.fetchQueueLimit,
 		popupSize: config.popupSize,
 		popupOpacity: config.popupOpacity,
 		unblocked: config.unblocked,
@@ -67,7 +71,7 @@ RegisterReplyHandler(async (body, kind, remaining) => {
 		Math.floor(Number(kind === 'quotes' ? config.quoteLimitPerTweet : config.replyLimitPerTweet) || 0),
 	);
 	const limit = remaining ?? configured;
-	const result: { checked: number; cursor?: string } = { checked: 0 };
+	const result: { checked: number; cursor?: string; verified?: number } = { checked: 0 };
 	const parsedUrl = ['', kind === 'quotes' ? 'SearchTimeline' : 'TweetDetail'] as unknown as RegExpExecArray;
 	HandleInstructionsResponse(
 		{ detail: { parsedUrl } } as CustomEvent<BlueBlockerEvent>,
@@ -75,13 +79,21 @@ RegisterReplyHandler(async (body, kind, remaining) => {
 		compileConfig(config),
 		{ kind, limit, result },
 	);
-	// a limit of 0 means the first page is all that is wanted, so there is nothing to follow up on
+	// x.com lists blue checkmark replies first: a page with few of them means the next pages have
+	// none, so there is no point asking for them. (quote tweets aren't ordered that way)
+	const verified = result.verified ?? 0;
+	const stop =
+		kind === 'replies' && config.fetchDynamic && verified <= config.dynamicMinVerified
+			? `only ${verified} by blue accounts on this page (stop at ${config.dynamicMinVerified} or fewer)`
+			: undefined;
 	const maxPages = Math.floor(Number(kind === 'quotes' ? config.quoteMaxPages : config.replyMaxPages) || 1);
 	return {
 		checked: result.checked,
 		cursor: result.cursor,
+		// 0 is no limit
 		limit: configured > 0 ? limit : 0,
 		maxPages,
+		stop,
 	};
 });
 

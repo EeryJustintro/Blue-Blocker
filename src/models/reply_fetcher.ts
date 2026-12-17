@@ -86,8 +86,55 @@ function describe(job: { kind: FetchKind; id: string; page: number; who?: string
 		job.who ? job.who + "'s " : ''
 	}tweet ${job.id}${job.note ? ` (${job.note})` : ''}${job.page > 1 ? `, page ${job.page}` : ''}`;
 }
-const pending: PendingFetch[] = [];
 const seen = new Set<string>();
+
+// The waiting list is kept in storage, so it survives a reload and is shared by every x.com tab.
+// Whichever tab holds the runner lock fetches; the others wait for it to be free (so if that tab
+// is closed, another takes over). Entries older than an hour are dropped: the tweet has moved on.
+const QueueKey = 'ReplyFetchQueue';
+const QueueMaxAgeMs = 60 * 60e3;
+const QueueLockName = 'blue-blocker-fetch-queue';
+const RunnerLockName = 'blue-blocker-fetch-runner';
+interface StoredFetch extends PendingFetch {
+	at: number;
+}
+let queueSize = 0;
+let running = false;
+
+const jobKey = (j: { kind: FetchKind; id: string; page: number }) =>
+	`${j.kind}:${j.id}${j.page > 1 ? ':' + j.page : ''}`;
+
+// without the Web Locks API, calls at least take turns inside this tab
+const chains = new Map<string, Promise<unknown>>();
+function withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+	const locks = (globalThis as any).navigator?.locks;
+	if (locks) return locks.request(name, fn);
+	const run = (chains.get(name) ?? Promise.resolve()).then(fn, fn);
+	chains.set(name, run.catch(() => undefined));
+	return run;
+}
+
+// read, change and write the stored list as one step, even across tabs
+function mutateQueue<T>(fn: (jobs: StoredFetch[]) => T | Promise<T>): Promise<T> {
+	return withLock(QueueLockName, async () => {
+		const items = await api.storage.local.get({ [QueueKey]: [] });
+		const now = Date.now();
+		const jobs = (items[QueueKey] as StoredFetch[]).filter(j => now - j.at < QueueMaxAgeMs);
+		const result = await fn(jobs);
+		await api.storage.local.set({ [QueueKey]: jobs });
+		queueSize = jobs.length;
+		return result;
+	});
+}
+
+// forget every waiting fetch
+export function ClearFetchQueue(): Promise<number> {
+	return mutateQueue(jobs => {
+		const n = jobs.length;
+		jobs.length = 0;
+		return n;
+	});
+}
 
 // the parser lives in a module that imports this one, so it registers itself instead of being imported
 export function RegisterReplyHandler(h: ReplyResponseHandler) {
@@ -135,16 +182,9 @@ export function EnqueueReplyFetch(
 	if (next.queueLimit !== undefined) {
 		maxPending = Math.max(0, Math.floor(Number(next.queueLimit) || 0));
 	}
-	if (maxPending > 0 && pending.length >= maxPending) {
-		console.log(
-			logstr,
-			`fetch queue is full (${maxPending}), not queueing ${describe({ kind, id: tweetId, page, ...next })}`,
-		);
-		return;
-	}
 	seen.add(key);
 	if (seen.size > 2000) seen.clear();
-	pending.push({
+	const job: StoredFetch = {
 		kind,
 		id: tweetId,
 		cursor: next.cursor,
@@ -152,17 +192,30 @@ export function EnqueueReplyFetch(
 		page,
 		who: next.who,
 		note: next.note,
-	});
-	console.log(
-		logstr,
-		`queued a fetch of ${describe({ kind, id: tweetId, page, ...next })} (${pending.length} waiting)`,
-	);
-	void pump();
+		at: Date.now(),
+	};
+	void mutateQueue(jobs => {
+		if (jobs.some(j => jobKey(j) === key)) {
+			console.debug(logstr, `already waiting in the fetch queue: ${describe(job)}`);
+			return false;
+		}
+		if (maxPending > 0 && jobs.length >= maxPending) {
+			console.log(logstr, `fetch queue is full (${maxPending}), not queueing ${describe(job)}`);
+			return false;
+		}
+		jobs.push(job);
+		console.log(logstr, `queued a fetch of ${describe(job)} (${jobs.length} waiting)`);
+		return true;
+	})
+		.then(added => {
+			if (added) void pump();
+		})
+		.catch(error => console.error(logstr, 'could not queue fetch', error));
 }
 
 // true while fetches are running or waiting their turn
 export function FetchesBusy(): boolean {
-	return pumping || pending.length > 0;
+	return running || queueSize > 0;
 }
 
 // the user opened this thread, so x.com loaded its first page and the extension checked it.
@@ -240,58 +293,96 @@ async function pump() {
 	if (pumping) return;
 	pumping = true;
 	try {
-		while (pending.length > 0) {
-			const job = pending[0];
-			const { kind, id } = job;
-			// replies keep the plain tweet id so threads remembered by older versions still count.
-			// later pages get their own key, so they are not mistaken for the first page
-			const grant = await RateLimit({
-				op: 'reserve_fetch',
-				tweetId: (kind === 'replies' ? id : `q:${id}`) + (job.page > 1 ? `#${job.page}` : ''),
-			});
-			if (!grant.allowed) {
-				if (grant.reason === 'duplicate') {
-					console.log(logstr, `already fetched before, skipping ${describe(job)}`);
-					pending.shift();
-					continue;
-				}
-				if (grant.reason === 'cap' || grant.reason === 'paused') {
-					// nothing more can happen for a while, and the queue is only a convenience
-					console.log(
-						logstr,
-						grant.reason === 'cap'
-							? `hourly fetch cap reached (${grant.used}/${grant.cap}), dropping ${pending.length} queued fetches. next slot in ${Math.ceil((grant.retryAfterMs ?? 0) / 60e3)}m`
-							: `fetching is paused for another ${Math.ceil((grant.retryAfterMs ?? 0) / 60e3)}m, dropping ${pending.length} queued fetches`,
-					);
-					pending.length = 0;
-					return;
-				}
-				// spacing: wait out the gap
-				console.log(
-					logstr,
-					`waiting ${((grant.retryAfterMs ?? 1000) / 1000).toFixed(1)}s (spacing between fetches) before fetching ${describe(job)}`,
-				);
-				await new Promise(r => setTimeout(r, (grant.retryAfterMs ?? 1000) + 250));
-				continue;
+		// one tab at a time runs the queue. the others wait here for their turn
+		await withLock(RunnerLockName, async () => {
+			running = true;
+			try {
+				await runQueue();
+			} finally {
+				running = false;
 			}
-			pending.shift();
-			console.log(
-			logstr,
-				`fetch slot granted for ${describe(job)}: ${grant.used}${grant.cap ? '/' + grant.cap : ''} this hour${grant.cap ? '' : ' (no limit)'}`,
-			);
-			await fetchPage(job);
-			if (failures >= MaxConsecutiveFailures) {
-				pending.length = 0;
-				return;
-			}
-		}
+		});
 	} catch (error) {
 		console.error(logstr, 'reply fetcher stopped', error);
-		pending.length = 0;
 	} finally {
 		pumping = false;
 	}
 }
+
+async function runQueue() {
+	for (;;) {
+		const job = (await mutateQueue(jobs => jobs[0])) as StoredFetch | undefined;
+		if (!job) return;
+		const drop = (all = false) =>
+			mutateQueue(jobs => {
+				if (all) jobs.length = 0;
+				else {
+					const i = jobs.findIndex(j => jobKey(j) === jobKey(job));
+					if (i >= 0) jobs.splice(i, 1);
+				}
+			});
+		// replies keep the plain tweet id so threads remembered by older versions still count.
+		// later pages get their own key, so they are not mistaken for the first page
+		const grant = await RateLimit({
+			op: 'reserve_fetch',
+			tweetId: (job.kind === 'replies' ? job.id : `q:${job.id}`) + (job.page > 1 ? `#${job.page}` : ''),
+		});
+		if (!grant.allowed) {
+			if (grant.reason === 'duplicate') {
+				console.log(logstr, `already fetched before, skipping ${describe(job)}`);
+				await drop();
+				continue;
+			}
+			if (grant.reason === 'cap' || grant.reason === 'paused') {
+				// nothing more can happen for a while, and the queue is only a convenience
+				console.log(
+					logstr,
+					grant.reason === 'cap'
+						? `hourly fetch cap reached (${grant.used}/${grant.cap}), dropping ${queueSize} queued fetches. next slot in ${Math.ceil((grant.retryAfterMs ?? 0) / 60e3)}m`
+						: `fetching is paused for another ${Math.ceil((grant.retryAfterMs ?? 0) / 60e3)}m, dropping ${queueSize} queued fetches`,
+				);
+				await drop(true);
+				return;
+			}
+			// spacing: wait out the gap
+			console.log(
+				logstr,
+				`waiting ${((grant.retryAfterMs ?? 1000) / 1000).toFixed(1)}s (spacing between fetches) before fetching ${describe(job)}`,
+			);
+			await new Promise(r => setTimeout(r, (grant.retryAfterMs ?? 1000) + 250));
+			continue;
+		}
+		await drop();
+		console.log(
+			logstr,
+			`fetch slot granted for ${describe(job)}: ${grant.used}${grant.cap ? '/' + grant.cap : ''} this hour${grant.cap ? '' : ' (no limit)'}`,
+		);
+		await fetchPage(job);
+		if (failures >= MaxConsecutiveFailures) {
+			await drop(true);
+			return;
+		}
+	}
+}
+
+// pick the list back up after a reload, and when another tab adds to it
+api.storage.local.onChanged.addListener(changes => {
+	if (changes[QueueKey]) {
+		queueSize = (changes[QueueKey].newValue as unknown[] | undefined)?.length ?? 0;
+		if (queueSize > 0) void pump();
+	}
+});
+// a little late, so the response handler is registered by then
+setTimeout(() => {
+	mutateQueue(jobs => jobs.length)
+		.then(n => {
+			if (n > 0) {
+				console.log(logstr, `fetch queue: resuming ${n} saved fetch${n === 1 ? '' : 'es'}`);
+				void pump();
+			}
+		})
+		.catch(() => undefined);
+}, 3000);
 
 async function fetchPage(job: PendingFetch) {
 	const { kind, id: tweetId } = job;

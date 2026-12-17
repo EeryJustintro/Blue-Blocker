@@ -563,4 +563,17 @@ document.addEventListener('DOMContentLoaded', () => {
 			say('could not clear the queue');
 		}
 	});
+
+	// forget the saved reply/quote fetch list
+	document.getElementById('fetch-queue-clear')!.addEventListener('click', async () => {
+		try {
+			const items = await api.storage.local.get({ ReplyFetchQueue: [] });
+			const n = (items.ReplyFetchQueue as unknown[]).length;
+			await api.storage.local.set({ ReplyFetchQueue: [] });
+			say(`cleared ${commafy(n)} waiting fetches`);
+		} catch (e) {
+			console.error(logstr, 'could not clear fetch queue:', e);
+			say('could not clear the fetch list');
+		}
+	});
 });

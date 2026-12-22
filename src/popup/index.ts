@@ -328,14 +328,36 @@ document.addEventListener('DOMContentLoaded', () => {
 			'fetchQuotedReplies',
 			{ optionName: 'none' },
 		);
-		// whole numbers >= 0, where 0 means no limit
+		checkHandler(
+			document.getElementById('fetch-quote-tweets') as HTMLInputElement,
+			config,
+			'fetchQuoteTweets',
+		);
+		checkHandler(
+			document.getElementById('fetch-dynamic') as HTMLInputElement,
+			config,
+			'fetchDynamic',
+			{ optionName: 'none' },
+		);
+		// whole numbers >= 0, where 0 means no limit (or the whole page, for the per-tweet limits)
 		for (const [name, key] of [
 			['daily-block-cap', 'dailyBlockCap'],
 			['hourly-fetch-cap', 'hourlyFetchCap'],
+			['fetch-queue-limit', 'fetchQueueLimit'],
+			['replies-per-tweet', 'replyLimitPerTweet'],
+			['quotes-per-tweet', 'quoteLimitPerTweet'],
+			['dynamic-min-verified', 'dynamicMinVerified'],
+			['auto-refresh-minutes', 'autoRefreshMinutes'],
+			['replies-max-pages', 'replyMaxPages'],
+			['quotes-max-pages', 'quoteMaxPages'],
 		] as const) {
+			// the page maximums count the first page, so 1 is the lowest that makes sense
+			const isMaxPages = name.endsWith('max-pages');
+			const min = isMaxPages ? 1 : 0;
 			inputMirror(name, config[key], e => {
 				const target = e.target as HTMLInputElement;
-				const value = Math.max(0, Math.floor(Number(target.value) || 0));
+				const value = Math.max(min, Math.floor(Number(target.value) || min));
+				target.value = String(value);
 				api.storage.sync
 					.set({ [key]: value })
 					.then(() => console.debug(logstr, 'saved value', value, 'in', `config.${key}`))
@@ -540,5 +562,48 @@ document.addEventListener('DOMContentLoaded', () => {
 			console.error(logstr, 'could not clear queue:', e);
 			say('could not clear the queue');
 		}
+	});
+
+	// forget the saved reply/quote fetch list
+	document.getElementById('fetch-queue-clear')!.addEventListener('click', async () => {
+		try {
+			const items = await api.storage.local.get({ ReplyFetchQueue: [] });
+			const n = (items.ReplyFetchQueue as unknown[]).length;
+			await api.storage.local.set({ ReplyFetchQueue: [] });
+			say(`cleared ${commafy(n)} waiting fetches`);
+		} catch (e) {
+			console.error(logstr, 'could not clear fetch queue:', e);
+			say('could not clear the fetch list');
+		}
+	});
+
+	// show the waiting reply/quote fetches
+	const fetchList = document.getElementById('fetch-queue-list') as HTMLElement;
+	const fetchCount = document.getElementById('fetch-queue-count') as HTMLElement;
+	const renderFetchQueue = async () => {
+		const items = await api.storage.local.get({ ReplyFetchQueue: [] });
+		const jobs = items.ReplyFetchQueue as {
+			kind: string;
+			id: string;
+			page: number;
+			who?: string;
+			note?: string;
+			at: number;
+		}[];
+		fetchCount.textContent = String(jobs.length);
+		fetchList.replaceChildren(
+			...jobs.map(j => {
+				const li = document.createElement('li');
+				const mins = Math.max(0, Math.round((Date.now() - j.at) / 60e3));
+				li.textContent = `${j.kind === 'quotes' ? 'quotes' : 'replies'} of ${
+					j.who ?? 'tweet ' + j.id
+				}${j.page > 1 ? ' p' + j.page : ''}${j.note ? ' (' + j.note + ')' : ''} · ${mins}m ago`;
+				return li;
+			}),
+		);
+	};
+	renderFetchQueue().catch(() => undefined);
+	api.storage.onChanged.addListener(changes => {
+		if (changes.ReplyFetchQueue) renderFetchQueue().catch(() => undefined);
 	});
 });

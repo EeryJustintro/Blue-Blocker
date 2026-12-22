@@ -11,6 +11,19 @@ Summary
 
 # Unreleased
 
+-   fix: the number fields in the popup were all capped at 10; only the max pages fields have a lower bound now (1), none have an upper one
+-   change: the reply and quote limits are now hard limits where 0 means no limit (pages are followed up to "max pages per tweet"). before, 0 meant the first page only
+-   feat: dynamic fetching (on by default): paging a thread stops once a page has 3 or fewer replies by blue accounts (adjustable), since x.com lists them first
+-   feat: optional page reload every N minutes (0 = never), put off while typing or while fetches are running
+-   feat: "fetch queue size" setting for how many fetches may wait in a tab (0 = no limit)
+-   feat: "max pages per tweet" settings for replies and for quote tweets (default 4, counting the first page, no upper bound); 1 means never ask for more than the first page
+-   feat: much more console logging. every reply/quote fetch says what it is fetching and whose tweet it is ("replies of Name (@handle)'s tweet 123 (quoted by ...)"), why it was queued or skipped, the HTTP result, how many were checked, and whether another page follows; plus per-response queueing summaries, the hourly/daily limit counts, spacing waits and the time until the next queue check
+-   fix: the log said "blocked" even when muting
+-   feat: tweets the user opens are covered too: if a blue checkmark tweet's thread is opened, its quotes are fetched (when enabled) and more reply pages are requested when the per-tweet reply limit is higher than the page held; the same applies to the tweet it quotes ("also for tweets they quote")
+-   feat: a per-tweet limit higher than the first page now follows the cursor for further pages (4 pages at most, each counted against the hourly cap); 0 means the first page only
+-   change: "also for tweets they quote" now covers both replies and quote tweets of the quoted tweet
+-   feat: limit how many replies are checked per blue checkmark tweet (default 10, 0 = the whole first page); fetched threads no longer check the focal tweet or X's "related tweets"
+-   feat: optional (off by default) check of the people who quote a blue checkmark tweet, with its own per-tweet limit; uses x.com's own quotes search, so one search has to be made on x.com first. shares the hourly fetch cap
 -   feat: export, import and clear the block queue from the popup (the queue page can't be opened on mobile); clearing asks for a second tap instead of a confirm dialog
 -   feat: queue page can export the whole block queue to a json file and clear it (with confirmation); import accepts the exported file and now skips bad entries instead of hanging on them
 -   feat: adjustable randomness for the block interval (0-100%, default 30%); each wait is drawn uniformly within the range and never under 1s

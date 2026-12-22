@@ -47,8 +47,20 @@ export const DefaultOptions: Config = {
 	fetchReplies: false,
 	// ...and also under tweets that those accounts' quote tweets point at
 	fetchQuotedReplies: false,
+	fetchQuoteTweets: false,
+	replyLimitPerTweet: 10,
+	quoteLimitPerTweet: 10,
+	replyMaxPages: 4,
+	// stop paging a thread once a page has this many blue checkmark replies or fewer. x.com lists
+	// them first, so a page with few means the pages after it have none
+	fetchDynamic: true,
+	dynamicMinVerified: 3,
+	// reload the x.com tab every this many minutes. 0 = never
+	autoRefreshMinutes: 0,
+	quoteMaxPages: 4,
 	// most reply fetches in any rolling hour. 0 = no limit
 	hourlyFetchCap: 30,
+	fetchQueueLimit: 30,
 	popupTimer: 10,
 	// popup (toast) size and opacity, as percents
 	popupSize: 100,

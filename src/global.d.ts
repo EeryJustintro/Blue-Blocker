@@ -25,7 +25,16 @@ interface Config {
 	dailyBlockCap: number;
 	fetchReplies: boolean;
 	fetchQuotedReplies: boolean;
+	fetchQuoteTweets: boolean;
+	replyLimitPerTweet: number;
+	quoteLimitPerTweet: number;
+	replyMaxPages: number;
+	fetchDynamic: boolean;
+	dynamicMinVerified: number;
+	autoRefreshMinutes: number;
+	quoteMaxPages: number;
 	hourlyFetchCap: number;
+	fetchQueueLimit: number;
 	popupSize: number;
 	popupOpacity: number;
 }
@@ -55,7 +64,15 @@ interface CompiledConfig {
 	dailyBlockCap: number;
 	fetchReplies: boolean;
 	fetchQuotedReplies: boolean;
+	fetchQuoteTweets: boolean;
+	replyLimitPerTweet: number;
+	quoteLimitPerTweet: number;
+	replyMaxPages: number;
+	fetchDynamic: boolean;
+	dynamicMinVerified: number;
+	quoteMaxPages: number;
 	hourlyFetchCap: number;
+	fetchQueueLimit: number;
 	popupSize: number;
 	popupOpacity: number;
 }

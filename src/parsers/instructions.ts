@@ -164,6 +164,8 @@ const resetFetchStats = () => {
 
 // queue reply fetches for blue checkmark authored tweets in this timeline item
 function queueReplyFetches(tweet: any, config: CompiledConfig, promoted: boolean) {
+	// "pause user collection" covers tweets seen directly, so it also stops new fetches
+	if (config.suspendedBlockCollection) return;
 	if (promoted) {
 		fetchStats.promoted++;
 		return;
@@ -208,6 +210,7 @@ function enqueueFor(tweet: BlueTweet, config: CompiledConfig, quoted: boolean, n
 // held, the people quoting the tweet, and the same for the tweet it quotes
 function queueOpenedTweet(e: CustomEvent<BlueBlockerEvent>, entries: any[], config: CompiledConfig) {
 	if (!config.fetchReplies && !config.fetchQuoteTweets) return;
+	if (config.suspendedBlockCollection) return;
 	const tag = 'opened tweet:';
 	let variables: any;
 	try {
@@ -469,6 +472,10 @@ export function HandleInstructionsResponse(
 	config: CompiledConfig,
 	fetched?: FetchedPage,
 ) {
+	// replies and quotes fetched from the fetch queue are not covered by "pause user collection"
+	if (fetched && config.suspendedBlockCollection) {
+		config = { ...config, suspendedBlockCollection: false };
+	}
 	// pull the "instructions" object from the tweet
 	// try the known paths first, then fall back to searching for an "instructions" array
 	// so that a renamed wrapper key doesn't take the whole endpoint down
